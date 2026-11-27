@@ -26,6 +26,25 @@ Browser/Web/Host version and SHA, including partial rollout.
 
 Signed-cookie authentication requires a new login after Web restart, even with a configured signing secret. This keeps logout revocation effective across restarts; task execution and native sessions continue on Host. Route-file authentication retains its existing session-store behavior.
 
+From the configured verification client, prove one existing idle conversation for
+each changed or primary engine can open, return recent history, and read its
+native model catalog. Run them serially. Use the normal authenticated WebSocket
+path with a preauthenticated maintenance browser session, or use the private
+Host endpoint to isolate a failing Web route.
+
+```bash
+node scripts/probe-conversation-ready.mjs ws://<web-host>/ws <existing-task-id> codex
+```
+
+Supply the existing Cookie header value through the private
+`PI_COFFEE_PROBE_COOKIE` environment variable. The private `/host` path uses
+`PI_COFFEE_PROBE_HOST_TOKEN` and, where applicable, `PI_COFFEE_PROBE_HOST_SCOPE`.
+The command reports status and timing without printing credentials or history.
+It only sends `open` and `get_models`, and does not create a new task or run a
+model turn. A green asset probe plus a failed conversation probe leaves
+activation unverified. The specific `source_group_lock_changed` result points to
+persisted writer custody. Keep that evidence intact for operator reconciliation.
+
 A successful native model response alone is insufficient release evidence.
 
 ## Shared Host onboarding with a legacy owner
