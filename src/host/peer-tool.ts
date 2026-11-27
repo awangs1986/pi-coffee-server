@@ -52,7 +52,9 @@ async function stdio() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const run = process.argv[2] === '--mcp' ? stdio() :
+  const run = !process.argv[2] || process.argv[2] === '--help'
+    ? Promise.resolve(console.log(JSON.stringify({description:PEER_DESCRIPTION,parameters})))
+    : process.argv[2] === '--mcp' ? stdio() :
     Promise.resolve().then(() => callPeer(JSON.parse(process.argv[2] ?? '{}'))).then(value => console.log(JSON.stringify(value)));
   run.catch(error => {console.error(error.message);process.exitCode=1;});
 }

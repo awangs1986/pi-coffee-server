@@ -1,4 +1,4 @@
-import { RELAY_REQUEST_PREFIX } from '../shared/conversation-relay.js';
+import { automatedConversationRequest } from '../shared/conversation-relay.js';
 import {holdTaskLifecycle} from './task-lifecycle.js';
 import {BackupError,type RecoveryPublication} from './backup.js';
 import {syncDir} from './restore-files.js';
@@ -1124,7 +1124,7 @@ export class MishuCoordinator {
   else {await session.preparePrompt(m.requestId);release();release=undefined;await session.prompt(m.requestId,text);}
  }catch{await this.change(async()=>{if(m.state!=='cancelled'){m.state='uncertain';m.error='Delivery could not be confirmed. Inspect the target before sending a new message.';}this.syncAssignment(this.state.chats[sourceId],m);return undefined;});}finally{release?.();}}
  async command(targetId:string,requestId:string,state:string,mode?:string,text?:string){
-  const userRequest=!requestId.startsWith('mishu-')&&!requestId.startsWith('notification-')&&!requestId.startsWith(RELAY_REQUEST_PREFIX);
+  const userRequest=!automatedConversationRequest(requestId);
   if(userRequest&&state==='delivering'&&text!==undefined)await this.userInput(targetId,requestId,text,mode==='steer'?'steer':'prompt');
   if(userRequest&&['cancelled','uncertain'].includes(state)&&this.state.chats[targetId]?.userInstructions?.some(entry=>entry.requestId===requestId))await this.change(async()=>{const c=this.state.chats[targetId];c.userInstructions=c.userInstructions?.filter(entry=>entry.requestId!==requestId);},false);
 

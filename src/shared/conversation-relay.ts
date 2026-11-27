@@ -1,4 +1,7 @@
 export const RELAY_REQUEST_PREFIX = 'conversation-relay-';
+export function automatedConversationRequest(id:string):boolean {
+  return id.startsWith(RELAY_REQUEST_PREFIX) || id.startsWith('mishu-') || id.startsWith('notification-');
+}
 export const PEER_PATH = '/api/agent/peer-conversation';
 export const PEER_TOOL = 'peer_conversation';
 export const PEER_DESCRIPTION = 'Collaborate with the paired PI Coffee account. List or search conversations by title, read recent user/assistant dialogue by conversation ID, send a message, start an idle conversation, stop its current turn, or check a delivery. Use one named target at a time. Reuse the same requestId when retrying a send or start.';

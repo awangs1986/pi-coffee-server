@@ -1,4 +1,4 @@
-import {RELAY_REQUEST_PREFIX} from '../shared/conversation-relay.js';
+import {automatedConversationRequest} from '../shared/conversation-relay.js';
 import {RecentHistoryPager} from './recent-history.js';
 import {QueueStore} from './queue-store.js';
 import {runLifecycle} from '../shared/run-lifecycle.js';
@@ -259,8 +259,8 @@ export class HostSession {
   /** Host request currently owning the native run (undefined when idle). */
   get currentRequestId(){return this.activeRequestId;}
   get peerDispatchRun():string|undefined {
-    if (this.reportOrigin || this.activeRequestId?.startsWith(RELAY_REQUEST_PREFIX) ||
-        [...this.runCommands].some(id => id.startsWith(RELAY_REQUEST_PREFIX))) return;
+    if (this.reportOrigin || !this.activeRequestId || automatedConversationRequest(this.activeRequestId) ||
+        [...this.runCommands].some(automatedConversationRequest)) return;
     return this.activeRequestId;
   }
   private contextChanging=false;
