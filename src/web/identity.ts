@@ -93,16 +93,6 @@ export class Identity {
     }
     return resolved;
   }
-  /** Admit relay only between distinct configured scopes on this same Host. */
-  relayPeer(session: Login, accountId: string): UserRoute | undefined {
-    if (!this.options.sharedHost || session.id === accountId) return;
-    const peer = this.routes()[accountId];
-    if (peer && peer.user !== session.route.user &&
-        new URL(peer.hostUrl).href === new URL(session.route.hostUrl).href &&
-        peer.hostToken === session.route.hostToken) return peer;
-  }
-  get relayEnabled(): boolean { return this.options.sharedHost === true; }
-
   /** Service-only reverse OAuth exchange; no browser session can use this grant. */
   authorizesHost(req:IncomingMessage):boolean {
     const token=req.headers.authorization?.replace(/^Bearer /,''),user=req.headers['x-pi-coffee-user'];

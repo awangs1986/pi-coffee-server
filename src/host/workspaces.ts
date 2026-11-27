@@ -46,7 +46,7 @@ export const FILE_PATCH_LIMIT = 4 * 1024 * 1024;
 export const FILE_CONTENTS_LIMIT = 1024 * 1024;
 export type SideText = { text:string|null; reason?:'binary'|'too_large' };
 export interface PullRequest { number:number; url:string; state:string; target:string; source:string }
-export interface WorkspaceOptions { gitCommandCustody?:NativeWriterCustody;managedGitCustody?:ManagedNativeCustody; deferStartupReconciliation?:()=>boolean; githubAccounts?:GitHubAccounts; taskRoot?:string; ownerId?: string; chatRoot?: string; forge?: CodeForge; github?: GitHubForge }
+export interface WorkspaceOptions { peerEnvironment?:(task:Conversation)=>Record<string,string>; gitCommandCustody?:NativeWriterCustody;managedGitCustody?:ManagedNativeCustody; deferStartupReconciliation?:()=>boolean; githubAccounts?:GitHubAccounts; taskRoot?:string; ownerId?: string; chatRoot?: string; forge?: CodeForge; github?: GitHubForge }
 export interface ForgeRepository { id:string; fullName:string; private:boolean; archived:boolean; defaultBranch:string; cloneUrl:string; webUrl:string; canPush:boolean; pushedAt?:string; description?:string }
 export type GitHubRepository = ForgeRepository;
 /** GitHub API adapter (ADR-0022). Git transport still uses the VM owner's credentials. */
@@ -675,7 +675,7 @@ export class Workspaces {
     const c=await this.lookup(id);if(!c)throw new Error('Unknown workspace');
     const root=await this.dataRoot(id),subagentRoot=join(root,'artifacts','subagent-runs');
     await mkdir(subagentRoot,{recursive:true,mode:0o700});
-    return {...(this.githubAccounts?await this.githubAccounts.environment(c.githubAccountId):{}),PI_COFFEE_DATA_ROOT:root,PI_COFFEE_WORKSPACE_CWD:c.cwd,PI_COFFEE_INITIAL_MODE:c.workspaceKind==='chat'?'chat':'work',PI_SUBAGENTS_TEMP_ROOT:subagentRoot};
+    return {...this.options.peerEnvironment?.(c),...(this.githubAccounts?await this.githubAccounts.environment(c.githubAccountId):{}),PI_COFFEE_DATA_ROOT:root,PI_COFFEE_WORKSPACE_CWD:c.cwd,PI_COFFEE_INITIAL_MODE:c.workspaceKind==='chat'?'chat':'work',PI_SUBAGENTS_TEMP_ROOT:subagentRoot};
   }
   async forkInstructionForCwd(cwd:string){await this.load();const c=this.state.conversations.find(c=>samePath(c.cwd,cwd));return c?.fork?`This Conversation is an independent fork. Current project workspace: ${JSON.stringify(c.cwd)}. Source workspace ${JSON.stringify(c.fork.sourceCwd)} is historical evidence; do not modify it or reuse its Git branch. Use the new workspace for project edits unless the user explicitly directs otherwise.`:undefined;}
   async forkRecordsDirectory(id:string){

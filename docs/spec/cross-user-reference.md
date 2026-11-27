@@ -38,7 +38,7 @@ the Skill's separate user confirmation.
 
 ## Delivery boundary
 
-The later [cross-user conversation commands](cross-user-messaging.md) use a separate, destination-owned grant for initiating an explicit operation from a specific source conversation.
+The [paired Agent collaboration tool](cross-user-messaging.md) uses the two scopes configured by the Host operator for ordinary conversation access.
 
 Server owns removal of the command and the account-scope policy. Cat Skills owns
 its generic takeover authorization and source-reading instructions. Installed

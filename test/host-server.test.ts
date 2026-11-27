@@ -1786,96 +1786,90 @@ it('recovers accepted queued input after Host replacement without automatically 
  }finally{socket?.terminate();await server?.close();server=undefined;rmSync(root,{recursive:true,force:true});}
 },15000);
 
-it('relays only explicitly granted cross-account operations through Web and the target queue', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'coffee-relay-'));
-  const {WebServer} = await import('../src/web/server.js');
-  const {randomUUID} = await import('node:crypto');
-  const sourceFactory = new FakeFactory();
-  const targetFactory = new FakeFactory();
-  const sourceWork = new Workspaces(join(root, 'source'));
-  const targetWork = new Workspaces(join(root, 'target'));
-  await sourceWork.createChatConversation('source-task', 'pi');
-  await sourceWork.createChatConversation('other-task', 'pi');
-  await targetWork.createChatConversation('target-task', 'pi');
-  await targetFactory.create({sessionId:'target-task'});
-  const target = targetFactory.sessions.get('target-task')!;
-  target.holdAfterDelta = true;
-  Object.assign(target, {
-    getHistoryBinding: () => 'test-binding',
-    getHistoryPage: async () => ({...await target.getHistory(), olderCursor:null}),
-  });
-  const host = new HostServer({
-    port:0, token:'fixture', factory:sourceFactory, workspaces:sourceWork,
-    scopeForUser: user => {
-      if (user !== 'gitea-2') throw Error('Unknown test scope');
-      return {factory:targetFactory, workspaces:targetWork};
-    },
-  });
+it('lets paired Agents address one another without a browser grant or a second execution on retry',async()=>{
+  const root = await mkdtemp(join(tmpdir(),'coffee-peer-'));
+  const alice = new Workspaces(join(root,'alice')), bob = new Workspaces(join(root,'bob'));
+  const left = await alice.createChatConversation('left','pi'), right = await bob.createChatConversation('right','codex');
+  const source = new FakeFactory(), destination = new FakeFactory();
+  Object.assign(destination,{capabilities:async()=>({followUp:true,stop:true})});
+  source.stored.push({id:left.id,preview:'Source title'});
+  destination.stored.push({id:right.id,preview:'Build release'});
+  const host = new HostServer({port:0,token:'fixture',factory:source,workspaces:alice,
+    collaborationScopes:'default,gitea-2',scopeForUser:user=>{
+      if(user !== 'gitea-2') throw Error('Unexpected scope');
+      return {workspaces:bob,factory:destination};
+    }});
+  let socket:WebSocket|undefined;
   await host.start();
-  const hostUrl = `ws://127.0.0.1:${host.address().port}/host`;
-  const web = new WebServer({
-    port:0, hostUrl, identity:{
-      giteaUrl:'http://gitea.test', clientId:'fixture', clientSecret:'fixture', publicUrl:'http://coffee.test',
-      sharedHost:true, routes:() => ({
-        '1':{hostUrl, hostToken:'fixture', legacyDefault:true}, '2':{hostUrl, hostToken:'fixture'},
-      }),
-      fetch:async (url, options) => {
-        if (String(url).includes('access_token')) return Response.json({access_token:new URLSearchParams(String(options?.body)).get('code')});
-        const id = Number(new Headers(options?.headers).get('authorization')?.replace('Bearer ', ''));
-        return Response.json({id, login:id === 1 ? 'alice' : 'bob', active:true});
-      },
-    },
-  });
-  await web.start();
-  const base = `http://127.0.0.1:${web.address().port}`;
-  const login = async (id: number) => {
-    const start = await fetch(base + '/auth/login', {redirect:'manual'});
-    const state = new URL(start.headers.get('location')!).searchParams.get('state');
-    const result = await fetch(base + `/auth/callback?state=${state}&code=${id}`, {
-      redirect:'manual', headers:{cookie:start.headers.get('set-cookie')!.split(';')[0]},
-    });
-    expect(result.status).toBe(302);
-    return result.headers.get('set-cookie')!.split(';')[0];
-  };
-  const post = (cookie: string, body: object, origin = 'http://coffee.test') => fetch(base + '/api/conversation-relay', {
-    method:'POST', headers:{cookie, origin, 'content-type':'application/json'}, body:JSON.stringify(body),
-  });
-  const send = {action:'send', conversationId:'source-task', peer:'2/target-task', requestId:randomUUID(), text:'Synthetic request'};
-  const grant = {action:'allow', conversationId:'target-task', peer:'1/source-task', permissions:['send']};
-  const control = {conversationId:'source-task', peer:'2/target-task'};
   try {
-    const alice = await login(1), bob = await login(2);
-    expect((await post('', send)).status).toBe(401);
-    expect((await post(alice, send, 'http://other.test')).status).toBe(403);
-    expect((await post(alice, send)).status).toBe(403);
-    expect((await post(alice, grant)).status).toBe(403);
-    expect((await post(bob, grant)).status).toBe(200);
-    expect((await post(alice, {...send, conversationId:'other-task'})).status).toBe(403);
-    expect((await post(alice, {...send, sourceAccountId:'2'})).status).toBe(400);
-    const start = {...send, action:'start'};
-    expect((await post(alice, start)).status).toBe(200);
-    await expect.poll(() => target.history.length).toBe(1);
-    expect(target.history[0]).toMatchObject({kind:'user', text:expect.stringContaining('来源账号：alice')});
-    expect((await post(alice, {...control, action:'stop'})).status).toBe(403);
-    expect((await post(alice, {...control, action:'context'})).status).toBe(403);
-    expect((await post(bob, {...grant, permissions:['send','stop','context']})).status).toBe(200);
-    target.history.push({kind:'tool', id:'hidden', name:'fixture', args:{}, result:'private-tool-output'});
-    const context = await post(alice, {...control, action:'context'});
-    expect(context.status).toBe(200);
-    expect(await context.json()).toMatchObject({entries:[{kind:'user', text:expect.stringContaining('Synthetic request')}]});
-    const queued = {...send, requestId:randomUUID(), text:'Next message'};
-    expect((await post(alice, queued)).status).toBe(200);
-    expect((await post(alice, queued)).status).toBe(200);
-    expect(target.history.some(item => item.kind === 'user' && item.text.includes('Next message'))).toBe(false);
-    expect(await (await post(alice, {...control, action:'stop'})).json()).toEqual({stopped:true});
-    await expect.poll(() => target.history.filter(item => item.kind === 'user' && item.text.includes('Next message')).length).toBe(1);
-    expect(await (await post(alice, {...control, action:'stop'})).json()).toEqual({stopped:true});
-    expect((await post(bob, {action:'revoke', conversationId:'target-task'})).status).toBe(200);
-    expect((await post(alice, {...send, requestId:randomUUID()})).status).toBe(403);
-    expect(sourceFactory.sessions.size).toBe(0);
-  } finally {
-    await web.close();
-    await host.close();
-    await rm(root, {recursive:true, force:true});
-  }
-}, 15000);
+    const a = host.peerEnvironment(undefined,left), b = host.peerEnvironment('gitea-2',right);
+    expect(host.peerEnvironment('gitea-3',right)).toEqual({});
+    const post = (env:Record<string,string>,body:object) => fetch(env.PI_COFFEE_PEER_URL,{method:'POST',
+      headers:{authorization:'Bearer '+env.PI_COFFEE_PEER_TOKEN,'content-type':'application/json'},body:JSON.stringify(body)});
+    const dir = await post(a,{action:'list',query:'release'});
+    expect(await dir.json()).toMatchObject({conversations:[{id:'right',title:'Build release'}]});
+    expect((await (await post(b,{action:'list'})).json()).conversations[0].id).toBe('left');
+    expect((await post({...a,PI_COFFEE_PEER_TOKEN:'invalid'},{action:'list'})).status).toBe(403);
+    expect((await post(a,{action:'list',scope:'gitea-3'})).status).toBe(400);
+    expect((await post(a,{action:'context',target:'left'})).status).toBe(403);
+    expect(source.sessions.size+destination.sessions.size).toBe(0);
+    const cli = join(process.cwd(),'dist/src/host/peer-tool.js');
+    const fromCli = await exec(process.execPath,[cli,JSON.stringify({action:'list',query:'Build'})],{env:{...process.env,...a}});
+    expect(JSON.parse(fromCli.stdout).conversations[0].id).toBe('right');
+
+    const mcpRequests = [
+      {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2024-11-05'}},
+      {jsonrpc:'2.0',id:2,method:'tools/list'},
+      {jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'peer_conversation',arguments:{action:'list',query:'Build'}}},
+    ];
+    const mcp = await new Promise<string>((resolve,reject)=>{
+      const child = execFile(process.execPath,[cli,'--mcp'],{env:{...process.env,...a}},(error,stdout)=>{
+        if (error) reject(error); else resolve(stdout);
+      });
+      child.stdin!.end(mcpRequests.map(row=>JSON.stringify(row)).join('\n')+'\n');
+    });
+    const replies = mcp.trim().split('\n').map(line=>JSON.parse(line));
+    expect(replies[1].result.tools[0].name).toBe('peer_conversation');
+    expect(JSON.parse(replies[2].result.content[0].text).conversations[0].id).toBe(right.id);
+
+    expect((await post(a,{action:'start',target:'right',requestId:'idle'})).status).toBe(409);
+    socket = new WebSocket(`ws://127.0.0.1:${host.address().port}/host`,{headers:{authorization:'Bearer fixture'}});
+    await once(socket,'open');
+    const frames = new FrameQueue(socket);
+    socket.send(encodeFrame({v:1,type:'open',sessionId:left.id}));
+    while ((await frames.next()).type !== 'history') { /* wait for the opened source */ }
+    const local = source.sessions.get(left.id)!;
+    local.holdAfterDelta = true;
+    socket.send(encodeFrame({v:1,type:'prompt',requestId:'local-user-turn',text:'Coordinate the build'}));
+    await expect.poll(()=>local.history.length).toBe(1);
+    await destination.create({sessionId:right.id});
+    const target = destination.sessions.get(right.id)!;
+    target.holdAfterDelta = true;
+    Object.assign(target,{getHistoryBinding:()=>'fixture',getHistoryPage:async()=>({...await target.getHistory(),olderCursor:null})});
+    const start = {action:'start',target:'right',text:'Build once',requestId:'build-1'};
+    const first = await post(a,start);
+    expect(first.status,await first.text()).toBe(200);
+    await expect.poll(()=>target.history.length).toBe(1);
+    expect((await post(a,start)).status).toBe(200);
+    expect((await post(a,{...start,text:'Changed'})).status).toBe(409);
+    expect((await post(a,{...start,requestId:'new-start'})).status).toBe(409);
+    expect((await post(b,{action:'send',target:'left',requestId:'loop',text:'continue'})).status).toBe(409);
+    target.history.push({kind:'tool',id:'private-tool',name:'fixture',args:{},result:'excluded'});
+    const context = await (await post(a,{action:'context',target:'right'})).json();
+    expect(context.entries).toEqual([{kind:'user',text:expect.stringContaining('Build once')}]);
+    const send = {action:'send',target:'right',text:'Run follow-up',requestId:'follow-1'};
+    expect((await post(a,send)).status).toBe(200);
+    expect((await post(a,send)).status).toBe(200);
+    expect(await (await post(a,{action:'delivery',target:'right',requestId:'follow-1'})).json()).toMatchObject({status:'queued'});
+    expect(await (await post(a,{action:'stop',target:'right'})).json()).toEqual({stopped:true});
+    await expect.poll(()=>target.history.filter(row=>row.kind==='user' && row.text.includes('Run follow-up')).length).toBe(1);
+    local.finish('Coordinate the build');
+    await expect.poll(async()=>(await post(a,{action:'stop',target:'right'})).status).toBe(409);
+    await bob.setNativeBinding(right.id,{state:'bound',id:'old-native'});
+    await bob.rebindCodexThread(right.id,'old-native','new-native');
+    expect((await post(b,{action:'list'})).status).toBe(403);
+    expect((await post(host.peerEnvironment('gitea-2',(await bob.lookup(right.id))!),{action:'list'})).status).toBe(200);
+    await alice.archive(left.id,true);
+    expect((await post(a,{action:'list'})).status).toBe(403);
+  } finally {socket?.terminate();await host.close();await rm(root,{recursive:true,force:true});}
+},20000);

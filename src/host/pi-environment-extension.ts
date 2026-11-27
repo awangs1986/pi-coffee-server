@@ -1,5 +1,7 @@
 import {createHash,randomUUID} from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {parameters,callPeer} from './peer-tool.js';
+import {PEER_TOOL,PEER_DESCRIPTION} from '../shared/conversation-relay.js';
 import { HOST_ENVIRONMENT_INSTRUCTION as instruction } from "./session-instructions.js";
 
 type RecordValue = Record<string, unknown>;
@@ -54,7 +56,14 @@ export function withHostEnvironment(payload: unknown, api?: string,required=inst
   return payload;
 }
 
-export default function hostEnvironment(pi: ExtensionAPI): void {
+export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
+  if (process.env.PI_COFFEE_PEER_TOKEN && process.env.PI_COFFEE_PEER_URL) {
+    pi.registerTool({name:PEER_TOOL,label:'协作对话',description:PEER_DESCRIPTION,parameters,
+      async execute(_id,args,signal) {
+        return {content:[{type:'text',text:JSON.stringify(await callPeer(args,signal))}],details:{}};
+      },
+    });
+  }
   const accountGuidance=process.env.PI_COFFEE_ACCOUNT_GUIDANCE?.trim();
   let speechInstructions:string|undefined;
   pi.registerCommand('coffee-speech-control',{description:'Host private speech instruction slot',handler:async(args,ctx)=>{
@@ -133,4 +142,18 @@ export default function hostEnvironment(pi: ExtensionAPI): void {
     const payload=withHostEnvironment(event.payload,ctx.model?.api);
     const scoped=accountGuidance?withHostEnvironment(payload,ctx.model?.api,accountGuidance):payload;return speechInstructions?withHostEnvironment(scoped,ctx.model?.api,speechInstructions):scoped;
   });
+  if (process.env.PI_COFFEE_PEER_TOKEN && process.env.PI_COFFEE_PEER_URL) {
+    // Register with the optional Harness before it selects the Chat tool table.
+    const harness = await import('pi-coffee-harness').catch(error => {
+      if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+      return undefined;
+    });
+    harness?.registerChatTools(pi,[PEER_TOOL]);
+    const selectPeerTool = () => {
+      const active = pi.getActiveTools();
+      if (!reportOnly && active.length && !active.includes(PEER_TOOL)) pi.setActiveTools([...active,PEER_TOOL]);
+    };
+    pi.on('session_start',selectPeerTool);
+    pi.on('before_agent_start',selectPeerTool);
+  }
 }

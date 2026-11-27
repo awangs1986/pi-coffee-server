@@ -1,4 +1,6 @@
-import { parseRelayInput, relayAccountId, relayAddress, RELAY_BODY_BYTES, RELAY_PATH, RELAY_REQUEST_PREFIX } from '../shared/conversation-relay.js';
+import {fileURLToPath} from 'node:url';
+import {parsePeerInput, PEER_PATH, RELAY_REQUEST_PREFIX} from '../shared/conversation-relay.js';
+import {PeerAccess} from './peer-access.js';
 import { ConversationRelayStore, RelayError, relayContext, relayDenied, relayGeneration, relayReady } from './conversation-relay.js';
 import { publicPluginReleases, type PluginRelease } from '../shared/plugin-release.js';
 import { AnswerDeliveries, DELIVERY_MESSAGE_KEY } from './answer-deliveries.js';
@@ -35,9 +37,9 @@ import { SkillManager, type SkillManagerOptions } from "./skills.js";
 import { capabilitiesFor } from "../shared/protocol.js";
 import type { PiRuntimeStatus } from './pi-runtime.js';
 import { readJson, json } from "../shared/http.js";
-import type { Workspaces } from "./workspaces.js";
+import type { Conversation, Workspaces } from "./workspaces.js";
 
-import { createServer, type IncomingMessage, type Server as HttpServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server as HttpServer } from "node:http";
 import { URL } from "node:url";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
@@ -81,6 +83,7 @@ export interface UserScope {
 export type BackupScheduleAccess=Pick<BackupJobRunner,'status'|'configure'>;
 export type BackupRepositoryAccess=Pick<BackupRepository,'status'|'configure'|'exportRecoveryPackage'|'verifyRecoveryPackage'|'rotateRecoveryKey'|'backup'|'recoverInterruptedOperation'|'previewRetention'|'executeRetention'|'retentionPlans'|'recoveryPins'>&Partial<Pick<BackupRepository,'recoveryPoints'>>;
 export interface HostServerOptions {
+  collaborationScopes?: string;
   preparationBudgets?:PreparationBudgets;
   /** Trusted source coordinator; omitted until native writer custody is verified. */
   backup?: {gitea?:GiteaBackupJob;giteaProfile?:string;collection?:PersonalRecoveryCollection;personal?:boolean;coordinator:BackupCoordinator; restore?:RestoreCoordinator; accountRecovery?:AccountRecoveryCoordinator; repository?:BackupRepositoryAccess; repositoryForActor?:(actor:string|undefined,dataScope:string)=>BackupRepositoryAccess|undefined; configureRepositoryForActor?:(actor:string|undefined,dataScope:string)=>Promise<void>; schedule?:BackupScheduleAccess; scheduleForActor?:(actor:string|undefined,dataScope:string)=>BackupScheduleAccess|undefined; scheduleConnection?:BackupInventoryConnection; binary?:string; activationUnavailable?:string; administrator?:string; scopes?:string[]};
@@ -214,6 +217,7 @@ export class HostServer {
   private readonly transferTargets = new Map<string, { slot: Promise<UserSlot>; sessionId: string }>();
   private readonly transfer?: TransferServer;
   private readonly http: HttpServer;
+  private readonly peerAccess:PeerAccess;
   private readonly mishuHttp: HttpServer;
   private readonly sockets = new Set<HostSocket>();
   private readonly wsServer: WebSocketServer;
@@ -233,6 +237,7 @@ export class HostServer {
   private readonly syncV2Enabled:boolean;
 
   constructor(private readonly options: HostServerOptions) {
+    this.peerAccess = new PeerAccess(options.collaborationScopes);
     this.conversationIndexRoot=options.conversationIndexRoot;
     this.syncV2Enabled=options.syncProtocolV2??process.env.PI_COFFEE_SYNC_V2!=="off";
     this.factory = options.factory;
@@ -273,6 +278,15 @@ export class HostServer {
     };
     this.http = createServer(handleRequest);
     this.mishuHttp = createServer((request,response)=>{
+      if (request.url === PEER_PATH) {
+        if (this.closing) {json(response,503,{error:'Host is stopping'});return;}
+        const operation = this.handlePeer(request,response).catch(() => {
+          if (!response.headersSent) json(response,409,{error:'Conversation operation unavailable'});
+        });
+        this.apiOperations.add(operation);
+        void operation.finally(() => this.apiOperations.delete(operation));
+        return;
+      }
       if(request.url!=='/api/mishu/runtime'){json(response,404,{error:'Not found'});return;}
       handleRequest(request,response);
     });
@@ -326,21 +340,6 @@ export class HostServer {
     if(req.url==='/api/backup'&&!identified)return withBackupRequestIdentity(actor,user??LEGACY_BACKUP_SCOPE,()=>this.handleApi(req,res,admitted,true));
     let slot:UserSlot;
     try {slot=await this.slotFor(user);} catch {json(res,503,{error:"User scope unavailable"});return;}
-    if (req.url === RELAY_PATH) {
-      res.setHeader('cache-control', 'no-store');
-      if (req.method !== 'POST') { json(res, 405, {error:'Use POST'}); return; }
-      if (!actor || !this.scopeForUser) { json(res, 403, {error:'跨用户投递不可用'}); return; }
-      let envelope;
-      try { envelope = await readJson(req, RELAY_BODY_BYTES + 1024, 10000); }
-      catch { json(res, 400, {error:'投递请求无效'}); return; }
-      try {
-        json(res, 200, await this.relayConversation(slot, actor, envelope));
-      } catch (error) {
-        if (error instanceof RelayError) json(res, error.status, {error:error.message});
-        else json(res, 409, {error:'对话暂不可用或投递结果未确认，请核对目标队列'});
-      }
-      return;
-    }
     if(req.method==='POST'&&req.url!=='/api/backup'&&slot.workspaces?.backupWriterFence&&!admitted){
       try{return await slot.workspaces.backupWriterFence.runWriter('platform',()=>this.handleApi(req,res,true));}catch(error){if(error instanceof BackupError&&['writers_active','writers_unknown','capture_revoked'].includes(error.code)){json(res,409,{error:'Task storage is fenced by an unfinished recovery or source operation'});return;}throw error;}
     }
@@ -1001,85 +1000,127 @@ export class HostServer {
     return created;
   }
 
-  private async relayConversation(sender: UserSlot, actor: string, envelope: Record<string, unknown>) {
-    const input = parseRelayInput(envelope?.input);
-    if (!input || !envelope || typeof envelope !== 'object') throw relayDenied();
-    const scope = envelope.targetScope === null ? undefined : normalizeUsername(envelope.targetScope);
-    const sourceAccountId = envelope.sourceAccountId;
-    if (!sender.workspaces || !relayAccountId(sourceAccountId) ||
-        sender.user !== undefined && sender.user !== 'gitea-' + sourceAccountId ||
-        input.peer && (input.peer.accountId === sourceAccountId || scope === sender.user ||
-          scope !== undefined && scope !== 'gitea-' + input.peer.accountId ||
-          envelope.targetScope !== null && !scope)) throw relayDenied();
+  peerEnvironment(scope:string|undefined, task:Conversation):Record<string,string> {
+    const address = this.mishuHttp.address();
+    if (!address || typeof address === 'string') return {};
+    const token = this.peerAccess.issue({scope:scope ?? 'default',id:task.id,generation:relayGeneration(task)});
+    return token ? {PI_COFFEE_PEER_URL:`http://127.0.0.1:${address.port}${PEER_PATH}`, PI_COFFEE_PEER_TOKEN:token,
+      PI_COFFEE_PEER_CLI:fileURLToPath(new URL('./peer-tool.js',import.meta.url))} : {};
+  }
 
-    const source = await sender.workspaces.lookup(input.conversationId);
-    if (!relayReady(source)) throw relayDenied();
-    const ownAddress = relayAddress({accountId:sourceAccountId, conversationId:source.id});
-    const remote = input.action === 'send' || input.action === 'start' || input.action === 'stop' || input.action === 'context';
-    const target = remote ? await this.slotFor(scope) : sender;
-    const destinationId = remote ? input.peer.conversationId : source.id;
-    const workspaces = target.workspaces;
-    if (!workspaces || remote && workspaces.root === sender.workspaces.root) throw relayDenied();
-
-    const operate = async () => {
-      const release = holdTaskLifecycle(target.lifecycleLocks, [destinationId]);
-      try {
-        const task = await workspaces.lookup(destinationId);
-        if (!relayReady(task)) throw relayDenied();
-        const store = new ConversationRelayStore(workspaces.root, destinationId);
-        const state = await store.read();
-        const generation = relayGeneration(task);
-        if (input.action === 'allow' || input.action === 'revoke') {
-          state.grant = input.action === 'allow' ? {source:relayAddress(input.peer), generation, permissions:input.permissions} : undefined;
-          await store.write(state);
+  private async handlePeer(req:IncomingMessage, res:ServerResponse) {
+    res.setHeader('Cache-Control','no-store');
+    if (req.method !== 'POST') {json(res,405,{error:'Use POST'});return;}
+    try {
+      const source = this.peerAccess.verify(req.headers.authorization);
+      let body;
+      try {body = await readJson(req,110*1024,10000);} catch {throw new RelayError(400,'Invalid conversation request');}
+      const input = parsePeerInput(body);
+      if (!input) throw new RelayError(400,'Invalid action, target, text or requestId');
+      const scope = this.peerAccess.partner(source.scope)!;
+      const sender = await this.slotFor(source.scope === 'default' ? undefined : source.scope);
+      const mutation = ['start','send','stop'].includes(input.action);
+      const dispatchRun = mutation ? sender.registry.get(source.id)?.peerDispatchRun : undefined;
+      const validateSource = async () => {
+        const task = await sender.workspaces?.lookup(source.id);
+        if (!relayReady(task) || relayGeneration(task) !== source.generation) throw relayDenied();
+        if (mutation && (!dispatchRun || sender.registry.get(source.id)?.peerDispatchRun !== dispatchRun)) {
+          throw new RelayError(409,'Dispatch requires a current locally initiated turn');
         }
-        if (input.action === 'status' || input.action === 'allow' || input.action === 'revoke') {
-          const grant = state.grant?.generation === generation ? state.grant : undefined;
-          return { address: ownAddress, allowedSource: grant?.source ?? null, permissions: grant?.permissions ?? [] };
-        }
-        const permission = input.action === 'start' ? 'send' : input.action;
-        if (state.grant?.source !== ownAddress || state.grant.generation !== generation ||
-            !state.grant.permissions.includes(permission)) throw relayDenied();
-        const capabilities = await target.factory.capabilities?.(task.id) ?? capabilitiesFor(task.engine ?? 'pi');
-        if (input.action === 'stop') {
+      };
+      await validateSource();
+      const target = await this.slotFor(scope === 'default' ? undefined : scope);
+      const ws = target.workspaces;
+      if (!ws || !sender.workspaces || ws.root === sender.workspaces.root) throw relayDenied();
+      if (input.action === 'list') {
+        const tasks = (await ws.list()).conversations.filter(relayReady);
+        const summaries = new Map((await target.registry.list()).map(row => [row.id,row]));
+        const query = input.query?.trim().toLowerCase() ?? '';
+        const matches = tasks.map(task => {
+          const row = summaries.get(task.id);
+          return {id:task.id,title:(row?.name || task.takeoverTitle || row?.preview || task.id).slice(0,160),
+            engine:task.engine ?? 'pi', updatedAt:task.lastActivityAt ?? row?.updatedAt ?? task.createdAt};
+        }).filter(row => row.id.includes(query) || row.title.toLowerCase().includes(query))
+          .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
+        await validateSource();
+        json(res,200,{conversations:matches.slice(0,50),truncated:matches.length>50});return;
+      }
+      const operate = async () => {
+        const release = mutation ? holdTaskLifecycle(target.lifecycleLocks,[input.target]) : undefined;
+        try {
+          const task = await ws.lookup(input.target);
+          if (!relayReady(task)) throw relayDenied();
           const session = target.registry.get(task.id);
-          const run = session?.currentRequestId;
-          if (!session || !run || !capabilities.stop) return { stopped:false };
-          await session.abort(run);
-          return { stopped:true };
-        }
-        if (input.action === 'context') {
-          const session = target.registry.get(task.id);
-          const page = session ? await session.displayPage('compact').catch(() => undefined) : undefined;
-          if (page) return relayContext(page);
-          const indexed = await target.index?.page(task.id, {displayMode:'compact'});
-          if (!indexed || indexed.sourceFreshness !== 'current' || !indexed.lastSourceCheckAt) {
-            throw new RelayError(409, '目标对话没有可用的近期记录，请让对方打开对话完成同步后再试');
+          const generation = relayGeneration(task);
+          const validate = async () => {
+            await validateSource();
+            const current = await ws.lookup(task.id);
+            if (!relayReady(current) || relayGeneration(current) !== generation) throw relayDenied();
+          };
+          if (input.action === 'context') {
+            const cursor = input.cursor;
+            const nativeCursor = cursor?.startsWith('live:') ? cursor.slice(5) : undefined;
+            const live = session && !cursor?.startsWith('index:') &&
+              await Promise.resolve().then(() => session.displayPage('compact',nativeCursor)).catch(() => undefined);
+            if (nativeCursor && !live) throw new RelayError(409,'History cursor expired; read the recent page again');
+            const page = live || await target.index?.peerPage(task.id,cursor?.slice(6));
+            if (!page || !live && page.sourceFreshness !== 'current' && !page.entries.length) {
+              throw new RelayError(409,'Conversation history is not ready');
+            }
+            await validate();
+            return {...relayContext(page),freshness:live ? 'current' : page.sourceFreshness,
+              olderCursor:page.olderCursor ? (live ? 'live:' : 'index:')+page.olderCursor : null};
           }
-          return relayContext(indexed);
-        }
-        if (!('text' in input) || !capabilities.followUp) throw relayDenied();
-        if (input.action === 'start' && target.registry.get(task.id)?.isBusy) {
-          throw new RelayError(409, '目标对话正在运行或已有排队消息，请使用 send 排队');
-        }
-        await workspaces.cwd(task.id);
-        const text = `[PI Coffee 跨用户来信]\n来源账号：${actor}\n来源对话：${ownAddress}\n\n${input.text}`;
-        return store.deliver(state, ownAddress, input.requestId, text, async () => {
-          const session = await target.registry.connect(task.id);
-          const current = await workspaces.lookup(task.id);
-          const currentSource = await sender.workspaces!.lookup(input.conversationId);
-          if (!relayReady(current) || relayGeneration(current) !== generation || !relayReady(currentSource) ||
-              relayGeneration(currentSource) !== relayGeneration(source)) throw relayDenied();
-          if (session.wasInterrupted) throw Error('Target conversation was interrupted');
-          if (input.action === 'start' && session.isBusy) {
-            throw Error('Target conversation is already busy');
+          if (input.action === 'stop') {
+            const run = session?.currentRequestId;
+            if (!session || !run) return {stopped:false};
+            await validate();
+            await session.abort(run);
+            return {stopped:true};
           }
-          await session.enqueue('follow_up', text, undefined, RELAY_REQUEST_PREFIX + randomUUID());
-        });
-      } finally { release(); }
-    };
-    const fence = workspaces.backupWriterFence;
-    return fence && input.action !== 'status' && input.action !== 'context' ? fence.runWriter('platform', operate) : operate();
+          if (!('requestId' in input)) throw relayDenied();
+          const store = new ConversationRelayStore(ws.root,task.id);
+          const state = await store.read();
+          const identity = {source:source.scope+'/'+source.id,sourceGeneration:source.generation,
+            targetGeneration:generation,requestId:input.requestId};
+          const observe = async (id:string) => {
+            const command = (await target.index?.commands(task.id,{requestId:id}))?.commands?.[0]?.state;
+            if (['settled','cancelled','uncertain'].includes(command)) return command;
+            const live = target.registry.get(task.id);
+            if (live?.currentRequestId === id && live.hasActiveRun) return 'running';
+            const row = live?.queueFrame.items.find(item => item.requestId === id);
+            if (row) return row.status === 'failed' ? 'uncertain' : 'queued';
+            if (command === 'running') return 'running';
+          };
+          if (input.action === 'delivery') {
+            const receipt = await store.delivery(state,identity,observe);
+            await validate();
+            return receipt;
+          }
+          const text = '[PI Coffee 协作消息 '+identity.source+']\n'+input.text;
+          return await store.deliver(state,identity,{action:input.action,text:input.text,attributed:text},async () => {
+            const capabilities = await target.factory.capabilities?.(task.id) ?? capabilitiesFor(task.engine ?? 'pi');
+            if (!capabilities.followUp) throw new RelayError(409,'Target does not support queued input');
+            if (input.action === 'start' && session?.isBusy) throw new RelayError(409,'Target is busy; use send to queue');
+            await ws.cwd(task.id);
+            const live = await target.registry.connect(task.id);
+            await validate();
+            if (live.wasInterrupted || input.action === 'start' && live.isBusy) throw new RelayError(409,'Target is interrupted or busy');
+            return async id => {
+              await validate();
+              if (input.action === 'start' && live.isBusy) throw new RelayError(409,'Target is busy');
+              await live.enqueue('follow_up',text,undefined,id);
+            };
+          },observe);
+        } finally {release?.();}
+      };
+      const fence = ws.backupWriterFence;
+      const result = fence && mutation ? await fence.runWriter('platform',operate) : await operate();
+      json(res,200,result);
+    } catch (error) {
+      if (error instanceof RelayError) json(res,error.status,{error:error.message});
+      else json(res,409,{error:'Conversation is unavailable or delivery is unconfirmed. Retry using the same requestId.'});
+    }
   }
 
   private workspaceRead(slot: UserSlot, key: string, read: () => Promise<unknown>): Promise<unknown> {

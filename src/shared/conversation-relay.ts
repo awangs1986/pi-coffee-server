@@ -1,61 +1,35 @@
-export const RELAY_PATH = '/api/conversation-relay';
-export const RELAY_TEXT_BYTES = 16 * 1024;
-export const RELAY_BODY_BYTES = 110 * 1024;
 export const RELAY_REQUEST_PREFIX = 'conversation-relay-';
+export const PEER_PATH = '/api/agent/peer-conversation';
+export const PEER_TOOL = 'peer_conversation';
+export const PEER_DESCRIPTION = 'Collaborate with the paired PI Coffee account. List or search conversations by title, read recent user/assistant dialogue by conversation ID, send a message, start an idle conversation, stop its current turn, or check a delivery. Use one named target at a time. Reuse the same requestId when retrying a send or start.';
 
-const taskId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const id = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+const requestId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
+export type PeerInput = {action:'list'; query?:string} |
+  {action:'context'; target:string; cursor?:string} | {action:'stop'; target:string} | {action:'delivery'; target:string; requestId:string} |
+  {action:'send'|'start'; target:string; requestId:string; text:string};
 
-export interface RelayAddress {
-  accountId: string;
-  conversationId: string;
-}
-
-export function relayAccountId(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
-}
-
-export function parseRelayAddress(input: unknown): RelayAddress | undefined {
-  if (typeof input !== 'string') return;
-  const [accountId, conversationId, extra] = input.split('/');
-  if (!relayAccountId(accountId) || !taskId.test(conversationId ?? '') || extra !== undefined) return;
-  return { accountId, conversationId };
-}
-
-export function relayAddress(value: RelayAddress): string {
-  return value.accountId + '/' + value.conversationId;
-}
-
-const permissions = ['send', 'stop', 'context'] as const;
-export type RelayPermission = typeof permissions[number];
-
-export function relayPermissions(input: unknown): input is RelayPermission[] {
-  return Array.isArray(input) && input.length > 0 && input.length <= permissions.length &&
-    new Set(input).size === input.length && input.every(value => permissions.includes(value));
-}
-
-export type RelayInput = { conversationId: string } & (
-  { action: 'status' | 'revoke'; peer?: never } |
-  { action: 'allow'; peer: RelayAddress; permissions: RelayPermission[] } |
-  { action: 'stop' | 'context'; peer: RelayAddress } |
-  { action: 'send' | 'start'; peer: RelayAddress; requestId: string; text: string }
-);
-
-export function parseRelayInput(input: unknown): RelayInput | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  const value = input as Record<string, unknown>;
-  if (typeof value.conversationId !== 'string' || !taskId.test(value.conversationId)) return;
-  const { action, conversationId } = value;
-  const keys = Object.keys(value).sort().join(',');
-  if ((action === 'status' || action === 'revoke') && keys === 'action,conversationId') return { action, conversationId };
-  const peer = parseRelayAddress(value.peer);
-  if (!peer) return;
-  if (action === 'allow' && keys === 'action,conversationId,peer,permissions' && relayPermissions(value.permissions)) {
-    return { action, conversationId, peer, permissions: value.permissions };
+export function parsePeerInput(data:unknown):PeerInput|undefined {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  const row = data as Record<string,unknown>;
+  const {action, target, text, query} = row;
+  const only = (...keys:string[]) => Object.keys(row).every(key => keys.includes(key));
+  if (action === 'list' && only('action','query')) {
+    if (query === undefined) return {action};
+    if (typeof query === 'string' && query.length <= 200) return {action, query};
+    return;
   }
-  if ((action === 'stop' || action === 'context') && keys === 'action,conversationId,peer') return { action, conversationId, peer };
-  if ((action !== 'send' && action !== 'start') || keys !== 'action,conversationId,peer,requestId,text') return;
-  if (typeof value.requestId !== 'string' || !uuid.test(value.requestId) || typeof value.text !== 'string' ||
-      !value.text.trim() || Buffer.byteLength(value.text) > RELAY_TEXT_BYTES) return;
-  return { action, conversationId, peer, requestId: value.requestId, text: value.text };
+  if (typeof target !== 'string' || !id.test(target)) return;
+  if (action === 'context' && only('action','target','cursor') && (row.cursor === undefined ||
+      typeof row.cursor === 'string' && row.cursor.length <= 4096 && /^(live|index):[a-zA-Z0-9_.-]+$/.test(row.cursor))) {
+    return {action,target,...(row.cursor ? {cursor:row.cursor} : {})};
+  }
+  if (action === 'stop' && only('action','target')) return {action,target};
+  if (typeof row.requestId !== 'string' || !requestId.test(row.requestId)) return;
+  if (action === 'delivery' && only('action','target','requestId')) return {action,target,requestId:row.requestId};
+  if (action !== 'send' && action !== 'start' || !only('action','target','requestId','text')) return;
+  const message = action === 'start' && text === undefined ? '继续处理当前任务。' : text;
+  if (typeof message === 'string' && message.trim() && Buffer.byteLength(message) <= 16384) {
+    return {action,target,requestId:row.requestId,text:message};
+  }
 }

@@ -1,4 +1,3 @@
-import { CROSSUSER_COMMAND, createCrossuser, isCrossuser } from './crossuser.js';
 import {appendPluginVersions} from './plugin-versions.js';
 import {appendDiskBackupStatus} from './disk-backup-status.js';
 import {canonicalTaskPath,previewKind} from './task-file-reference.js';
@@ -1352,12 +1351,6 @@ function openSessionMenu(session, anchor) {
   pin.disabled=!workspaceState||archived||sidebarSaving;
   pin.addEventListener('click',()=>{const pinned=!workspaceState?.sidebar?.pinned?.includes(session.id);closeMenu();void saveSidebar({action:'sidebar_pin',id:session.id,pinned});});
   menuNode.append(pin,rename, fork, del);
-  if (task && !archived && /^gitea-\d+$/.test(currentUser || '')) {
-    const relay = el('button','popitem','跨用户对话…');
-    relay.type = 'button';
-    relay.addEventListener('click', () => { closeMenu(); handleCrossuser('/crossuser', session.id); });
-    menuNode.append(relay);
-  }
   if(completionSpeech)menuNode.append(completionSpeech.taskAction({id:session.id,engine:taskEngine,archived}));
   const groups=sidebarGroups(workspaceState?.projects,workspaceState?.sidebar);
   if(workspaceState && groups.length){
@@ -1639,7 +1632,7 @@ function refreshComposer() {
   const pendingNewTaskFiles = !opened && filesAwaitingTransfer.length > 0;
   const activeUploadsBusy = uploads.some((u) => u.state === 'uploading' || u.state === 'finishing') || (opened && filesAwaitingTransfer.length > 0);
   const hasText = ui.prompt.value.trim().length > 0 || draftFiles.length>0 || attachments.length > 0 || completedUploads().length > 0 || pendingNewTaskFiles;
-  ui.send.disabled = !isRestart(ui.prompt.value) && !isCrossuser(ui.prompt.value) && (agentSaveBusy || Boolean(mishuChangingId&&mishuChangingId===activeId) || Boolean(activeId && !historyReady) || takeoverBusy() || compacting || !connected || !hasText || imagesDecoding() || activeUploadsBusy || !!modelPending || !!thinkingPending || !!thinkingToApply || !!contextPending || !!speedPending || !!speedToApply || (streaming && !supports("followUp")));
+  ui.send.disabled = !isRestart(ui.prompt.value) && (agentSaveBusy || Boolean(mishuChangingId&&mishuChangingId===activeId) || Boolean(activeId && !historyReady) || takeoverBusy() || compacting || !connected || !hasText || imagesDecoding() || activeUploadsBusy || !!modelPending || !!thinkingPending || !!thinkingToApply || !!contextPending || !!speedPending || !!speedToApply || (streaming && !supports("followUp")));
   ui.model.disabled = ui.modelSource.disabled = ui.thinking.disabled = compacting || modelControlsLocked();
   renderProjectContext();
   renderAgentTrigger();
@@ -2923,7 +2916,7 @@ function slashItems() {
   const query = value.slice(1).toLowerCase();
   const mishuItems=currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
-  return [RESTART_COMMAND,SSHME_COMMAND,CROSSUSER_COMMAND,...mishuItems,...native,...commands.filter(c=>!['sshme','restart','crossuser',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
+  return [RESTART_COMMAND,SSHME_COMMAND,...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
 function renderSlash() {
   const items = slashItems();
@@ -3416,7 +3409,6 @@ ui.prompt.addEventListener('keydown', (event) => {
 $('#composer').addEventListener('submit', (event) => {
   event.preventDefault();
   if(restartControls.handle(ui.prompt.value))return;
-  if(handleCrossuser(ui.prompt.value))return;
   if(takeoverBusy()||(mishuChangingId&&mishuChangingId===activeId))return;
   if(queuedPrompt!==null){toast('首条消息正在准备；新输入保留为草稿');return;}
   if(imagesDecoding()){toast('正在读取图片，请稍后发送');return;}
@@ -3462,18 +3454,6 @@ $('#composer').addEventListener('submit', (event) => {
     return;
   }
   submitPrompt(text || (files.length ? '（附件）' : '（图片）'), images);
-});
-const handleCrossuser = createCrossuser({
-  context: () => ({id:activeId, user:currentUser, epoch:taskSelectionEpoch}),
-  consume: value => {
-    if (ui.prompt.value !== value) return;
-    ui.prompt.value = '';
-    textDrafts.set(activeId, '');
-    ui.slash.classList.add('hidden');
-    autoGrow();
-    refreshComposer();
-  },
-  notify:toast, modal:askModal, copy:copyText,
 });
 const restartControls=createRestartController({notify:toast,accepted:text=>{if(ui.prompt.value===text){ui.prompt.value='';ui.slash.classList.add('hidden');autoGrow();refreshComposer();}}});
 void restartControls.restore();

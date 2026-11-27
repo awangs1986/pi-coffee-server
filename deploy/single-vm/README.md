@@ -27,3 +27,13 @@ missing OAuth configuration. This probe must never carry a real refresh token.
 Migration uses scripts/migrate-web.py: fence the old Web and its watchdog/restart
 triggers before activation. Preserve backups and source/target status evidence.
 See docs/deployment/same-vm-migration.md, state-backup.md and unified-release.md.
+
+For the two-person Agent collaboration feature, put the following setting in the
+primary Host's environment. The example pairs the legacy owner with Gitea user 2.
+
+```ini
+PI_COFFEE_COLLABORATION_SCOPES=default,gitea-2
+```
+
+The [collaboration contract](../../docs/spec/cross-user-messaging.md) describes
+using a title or conversation ID, requesting earlier messages, and controlling a turn.

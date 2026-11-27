@@ -212,7 +212,7 @@ async function run(selectedRole: Role): Promise<void> {
     const githubAccounts=new GitHubAccounts(join(controlRoot??sessionDir??join(cwd,'.pi-coffee'),'github-accounts'),{...(process.env.PI_COFFEE_GITHUB_REFRESH_URL?{renew:githubRenewalClient(process.env.PI_COFFEE_GITHUB_REFRESH_URL,process.env.PI_COFFEE_HOST_TOKEN??'',user)}:{}),...(gitea?{gitea}:{}),...(giteaAccount?.gitEmail?{gitIdentity:{name:giteaAccount.gitName??giteaAccount.login,email:giteaAccount.gitEmail}}:{})});
     const deniedGitHub=await githubAccounts.environment(undefined);
     const accountProjects=scopeRoot?join(scopeRoot,'tasks'):taskRootForScope(process.env.PI_COFFEE_TASK_ROOT,process.env.PI_COFFEE_TASK_DEFAULT_USER,user,taskAccounts);
-    const accountGuidance=accountScopeInstruction(giteaAccount?.login??user??'VM owner',accountProjects?dirname(accountProjects):cwd);
+    const accountGuidance=accountScopeInstruction(giteaAccount?.login??user??'VM owner',accountProjects?dirname(accountProjects):cwd,envList("PI_COFFEE_COLLABORATION_SCOPES").includes(user ?? "default"));
     const projectSource=managedConfig||user?join(workRoot,'projects'):process.env.PI_COFFEE_PROJECT_ROOT??join(workRoot,'projects');
     const chatSource=managedConfig||user?join(workRoot,'chats'):process.env.PI_COFFEE_CHAT_ROOT??join(workRoot,'chats');
     for(const path of [projectSource,chatSource,...(accountProjects?[accountProjects]:[])])await allocateNew(path);
@@ -222,7 +222,7 @@ async function run(selectedRole: Role): Promise<void> {
     // Provenance and descendant custody do not fence writers launched through existing
     // daemons or unrestricted same-UID tools. No production enforcement provider is qualified.
     const sourceProof=async()=>{if(personal)return personal.sourceProof();if(ordinary){try{if(workspaces.backupGitCustody!==ordinary.custody)return {known:false,reason:'Host Git writer custody is unbound'};const paths=[cwd,nativeSessionDir,scopeAgentDir!,projectSource,chatSource,...accountProjects?[accountProjects]:[]].map(path=>resolve(path));if(codexCommand){const roots=await codexStore<{nativeHome:string;sqliteHome:string}>({operation:'roots',home:resolve(codexOptions.codexHome??process.env.CODEX_HOME??join(homedir(),'.codex')),environmentSqliteHome:codexOptions.env.CODEX_SQLITE_HOME??process.env.CODEX_SQLITE_HOME});paths.push(roots.nativeHome,roots.sqliteHome);}return ordinary.sourceProof(paths);}catch{return {known:false,reason:'Ordinary source paths are not qualified'};}}if(managedAuthority)return managedAuthority.sourceProof(scopeId);if(backupRoot&&await lstat(join(backupRoot,'unmanaged-writer-seen')).then(()=>true,()=>false))return {known:false,reason:'An unmanaged native writer requires source requalification'};if(!sourceCustody||!scopeAgentDir)return {known:false,reason:'Explicit private native configuration custody is required'};for(const path of [cwd,nativeSessionDir,scopeAgentDir,projectSource,chatSource,...(accountProjects?[accountProjects]:[])])if((await sourceCustody.owns(path)).state!=='owned')return {known:false,reason:'Legacy or unmanaged native source has no ownership receipt'};return {known:false,reason:'writer-enforcement-unqualified'};};
-    const workspaces=new Workspaces(projectSource,{...(personal||ordinary?{gitCommandCustody:personal?.custody??ordinary!.custody}:{}),managedGitCustody:scopeCustody,deferStartupReconciliation:()=>publicationGate?.hasPending()??false,taskRoot:accountProjects,chatRoot:chatSource,ownerId:user ?? process.env.PI_COFFEE_VM_ID,forge,githubAccounts});
+    const workspaces=new Workspaces(projectSource,{peerEnvironment:task=>host?.peerEnvironment(user,task) ?? {},...(personal||ordinary?{gitCommandCustody:personal?.custody??ordinary!.custody}:{}),managedGitCustody:scopeCustody,deferStartupReconciliation:()=>publicationGate?.hasPending()??false,taskRoot:accountProjects,chatRoot:chatSource,ownerId:user ?? process.env.PI_COFFEE_VM_ID,forge,githubAccounts});
     if(scopeFence)workspaces.setBackupWriterFence(scopeFence);
     await workspaces.list();restoreScopes.set(scopeId,workspaces);if(managedConfig||ordinary||personal&&(scopeId===LEGACY_BACKUP_SCOPE||envList('PI_COFFEE_BACKUP_USERS').includes(scopeId)))managedStores.set(scopeId,workspaces);
 
@@ -257,6 +257,7 @@ async function run(selectedRole: Role): Promise<void> {
   const defaultScope=wantHost ? await createScope(workdir,sessionRoot) : undefined;
   const scopeForUser = (user:string):Promise<UserScope> => createScope(resolve(workdir,user),sessionRoot ? join(sessionRoot,user) : undefined,user);
   host = !wantHost ? undefined : new HostServer({
+    collaborationScopes:process.env.PI_COFFEE_COLLABORATION_SCOPES,
     host: envString("PI_COFFEE_HOST_BIND", "127.0.0.1"),
     port: envNumber("PI_COFFEE_HOST_PORT", 8788),
     token: process.env.PI_COFFEE_HOST_TOKEN,

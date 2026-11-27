@@ -92,6 +92,17 @@ export class ConversationIndex {
   }
   async meta(id:string):Promise<ConversationMeta> {this.actor(id);const value=await this.request(id,'meta');this.scheduleAudit(id);return value;}
   async page(id:string,args:any={}) {this.actor(id);const value=await this.request(id,'page',args);this.scheduleAudit(id);return value;}
+  async peerPage(id:string,cursor?:string) {
+    const actor = this.actor(id);
+    const args = {displayMode:'compact',cursor,limitBytes:32000};
+    let page = await this.request(id,'page',args);
+    if (!cursor && page.sourceFreshness !== 'current') {
+      this.scheduleAudit(id);
+      await actor.audit;
+      page = await this.request(id,'page',args);
+    }
+    return page;
+  }
   changes(id:string,args:any) {this.actor(id);return this.request(id,'changes',args);}
   command(id:string,requestId:string,state:string,mode?:string){return this.write(id,'command',{requestId,state,mode});}
   commands(id:string,args:any={}){this.actor(id);return this.request(id,'commands',args);}

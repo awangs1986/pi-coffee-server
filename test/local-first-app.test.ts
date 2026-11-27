@@ -39,7 +39,7 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
   const conversations = ['a', 'b', 'c'].map(id => ({ id, name: `Conversation ${id}`, engine, workspaceKind: engine === 'pi' ? 'chat' : 'work', createdAt: '2026-10-03T00:00:00Z' }));
   const syncReads: string[] = [];
   const syncStates = new Map<string, any>(conversations.map(c => [c.id, { revision: '1', runState: 'running', entries: [{ kind: 'assistant', id: c.id + '-answer', entityRevision: '1', text: 'SYNC-' + c.id }] }]));
-  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, relay: null as null | ((body: Record<string, unknown>) => Response | Promise<Response>), deferred: new Map<string, (response: Response) => void>() };
+  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, deferred: new Map<string, (response: Response) => void>() };
   const snapshot = (id: string) => { const state = syncStates.get(id)!; return { syncProtocol: 2, userScope:network.user, conversationId: id, sessionId: id, bindingEpoch: 'epoch-' + id, snapshotId: 'snapshot-' + id + '-' + state.revision, baseRevision: state.revision, headRevision: state.revision, olderCursor: state.olderCursor || null, sourceFreshness: 'current', lastSourceCheckAt:state.lastSourceCheckAt||'2026-10-03T00:00:00Z', runState: state.runState, entries: state.entries }; };
   const sockets: Socket[] = [];
   const transport={holdHandshake:false,replyPings:false};
@@ -59,7 +59,6 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
     else if (url === '/api/me') data = null;
     else if(url==='/api/release')data=network.release;
     else if (url === '/api/engines') data = { chatEngines:['pi','codex'], engines: ['pi', 'codex', 'claude', 'cursor', 'grok'].map(id => ({ id, available: true })) };
-    else if (url === '/api/conversation-relay' && network.relay) return network.relay(body);
     else if (url === '/api/workspace') {
       if(body.action==='conversation'){
         network.creates.push(body);
@@ -1136,57 +1135,4 @@ it('bounds a stalled Fork acceptance request and reconciles its original operati
  const fork=[...document.querySelectorAll<HTMLButtonElement>('.popitem')].find(button=>button.textContent==='Fork（分叉）')!;
  expect(fork.disabled).toBe(false);fork.click();document.getElementById('fork-confirm')!.click();await tick(15100);
  expect(aborted).toBe(true);expect(calls.map(c=>c.action)).toEqual(['preparation_start','preparation_get']);expect(calls[1].operationId).toBe(calls[0].operationId);
-});
-
-describe('cross-user delivery at the browser composer', () => {
-  const composerSend = () => document.querySelector<HTMLButtonElement>('#send')!.click();
-  const relayCommand = '/crossuser send 2/target-task Relay fixture';
-
-  it('keeps uncertain text and retries the same delivery without sending a local Agent prompt', async () => {
-    const app = await setup('codex', 1, network => { network.user = 'gitea-1'; });
-    await app.select('a');
-    const posted: Record<string, unknown>[] = [];
-    app.network.relay = body => {
-      posted.push(body);
-      if (posted.length === 1) throw new TypeError('Fixture lost the HTTP response');
-      return Response.json({queued:true});
-    };
-    draft(relayCommand);
-    composerSend();
-    await tick();
-    expect(prompt().value).toBe(relayCommand);
-    expect(posted).toEqual([{action:'send', conversationId:'a', peer:'2/target-task', text:'Relay fixture', requestId:expect.any(String)}]);
-
-    composerSend();
-    await tick();
-    expect(posted[1]).toEqual(posted[0]);
-    expect(prompt().value).toBe('');
-    expect(allFrames.filter(frame => frame.type === 'prompt')).toEqual([]);
-
-    draft('Ordinary local message');
-    composerSend();
-    await tick();
-    expect(allFrames.filter(frame => frame.type === 'prompt')).toMatchObject([{text:'Ordinary local message'}]);
-  });
-
-  it('keeps another conversation’s draft and prevents a second in-flight submission', async () => {
-    const app = await setup('codex', 1, network => { network.user = 'gitea-1'; });
-    await app.select('a');
-    let confirm!: (response: Response) => void;
-    const waiting = new Promise<Response>(resolve => { confirm = resolve; });
-    const relay = vi.fn(() => waiting);
-    app.network.relay = relay;
-    draft(relayCommand);
-    composerSend();
-    composerSend();
-    expect(relay).toHaveBeenCalledTimes(1);
-
-    await app.select('b');
-    draft('Draft for B');
-    confirm(Response.json({queued:true}));
-    await tick();
-    expect(prompt().value).toBe('Draft for B');
-    expect(location.pathname).toBe('/conversations/b');
-    expect(allFrames.filter(frame => frame.type === 'prompt')).toEqual([]);
-  });
 });

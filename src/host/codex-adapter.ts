@@ -194,6 +194,16 @@ export class CodexSessionFactory implements PiSessionFactory {
       ...nativeEnvironment({...this.options.env,...await this.options.envForSession?.()}),
       ...(this.options.codexHome === undefined ? {} : { CODEX_HOME: this.options.codexHome }),
     };
+    if (!this.options.preparation && env.PI_COFFEE_PEER_URL && env.PI_COFFEE_PEER_TOKEN) {
+      const bridge = fileURLToPath(new URL('./peer-tool.js',import.meta.url));
+      args.push('-c','mcp_servers.coffee_peer.command='+JSON.stringify(process.execPath),
+        '-c','mcp_servers.coffee_peer.args='+JSON.stringify([bridge,'--mcp']),
+        '-c','mcp_servers.coffee_peer.env_vars=["PI_COFFEE_PEER_URL","PI_COFFEE_PEER_TOKEN"]');
+    } else {
+      delete env.PI_COFFEE_PEER_URL;
+      delete env.PI_COFFEE_PEER_TOKEN;
+      delete env.PI_COFFEE_PEER_CLI;
+    }
     const server = await this.nativeServer({
       cliPath: this.options.cliPath ?? "codex",
       args,
