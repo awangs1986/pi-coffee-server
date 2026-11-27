@@ -1,3 +1,4 @@
+import { RELAY_REQUEST_PREFIX } from '../shared/conversation-relay.js';
 import {holdTaskLifecycle} from './task-lifecycle.js';
 import {BackupError,type RecoveryPublication} from './backup.js';
 import {syncDir} from './restore-files.js';
@@ -1123,11 +1124,11 @@ export class MishuCoordinator {
   else {await session.preparePrompt(m.requestId);release();release=undefined;await session.prompt(m.requestId,text);}
  }catch{await this.change(async()=>{if(m.state!=='cancelled'){m.state='uncertain';m.error='Delivery could not be confirmed. Inspect the target before sending a new message.';}this.syncAssignment(this.state.chats[sourceId],m);return undefined;});}finally{release?.();}}
  async command(targetId:string,requestId:string,state:string,mode?:string,text?:string){
-  const userRequest=!requestId.startsWith('mishu-')&&!requestId.startsWith('notification-');
+  const userRequest=!requestId.startsWith('mishu-')&&!requestId.startsWith('notification-')&&!requestId.startsWith(RELAY_REQUEST_PREFIX);
   if(userRequest&&state==='delivering'&&text!==undefined)await this.userInput(targetId,requestId,text,mode==='steer'?'steer':'prompt');
   if(userRequest&&['cancelled','uncertain'].includes(state)&&this.state.chats[targetId]?.userInstructions?.some(entry=>entry.requestId===requestId))await this.change(async()=>{const c=this.state.chats[targetId];c.userInstructions=c.userInstructions?.filter(entry=>entry.requestId!==requestId);},false);
 
-  if(state==='delivering'&&mode!=='steer'){this.revokeCodexTokens(targetId);if(!requestId.startsWith('mishu-')&&!requestId.startsWith('notification-'))this.foreground.set(targetId,requestId);else this.foreground.delete(targetId);}
+  if(state==='delivering'&&mode!=='steer'){this.revokeCodexTokens(targetId);if(userRequest)this.foreground.set(targetId,requestId);else this.foreground.delete(targetId);}
   if(['settled','uncertain','cancelled'].includes(state)&&this.foreground.get(targetId)===requestId){this.foreground.delete(targetId);this.revokeCodexTokens(targetId);}
   if(['settled','uncertain','cancelled'].includes(state))this.grants.expire(targetId,requestId);
   if(!requestId.startsWith('mishu-'))return;await this.change(async()=>{

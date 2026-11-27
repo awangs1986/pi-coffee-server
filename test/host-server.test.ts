@@ -2,7 +2,7 @@ import { Workspaces } from "../src/host/workspaces.js";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -1785,3 +1785,97 @@ it('recovers accepted queued input after Host replacement without automatically 
   socket.send(encodeFrame({v:1,type:'queue_action',requestId:'cancel-recovered',action:'cancel',id:recovered.items[0].id,revision:recovered.items[0].revision}));await next('ack');
  }finally{socket?.terminate();await server?.close();server=undefined;rmSync(root,{recursive:true,force:true});}
 },15000);
+
+it('relays only explicitly granted cross-account operations through Web and the target queue', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'coffee-relay-'));
+  const {WebServer} = await import('../src/web/server.js');
+  const {randomUUID} = await import('node:crypto');
+  const sourceFactory = new FakeFactory();
+  const targetFactory = new FakeFactory();
+  const sourceWork = new Workspaces(join(root, 'source'));
+  const targetWork = new Workspaces(join(root, 'target'));
+  await sourceWork.createChatConversation('source-task', 'pi');
+  await sourceWork.createChatConversation('other-task', 'pi');
+  await targetWork.createChatConversation('target-task', 'pi');
+  await targetFactory.create({sessionId:'target-task'});
+  const target = targetFactory.sessions.get('target-task')!;
+  target.holdAfterDelta = true;
+  Object.assign(target, {
+    getHistoryBinding: () => 'test-binding',
+    getHistoryPage: async () => ({...await target.getHistory(), olderCursor:null}),
+  });
+  const host = new HostServer({
+    port:0, token:'fixture', factory:sourceFactory, workspaces:sourceWork,
+    scopeForUser: user => {
+      if (user !== 'gitea-2') throw Error('Unknown test scope');
+      return {factory:targetFactory, workspaces:targetWork};
+    },
+  });
+  await host.start();
+  const hostUrl = `ws://127.0.0.1:${host.address().port}/host`;
+  const web = new WebServer({
+    port:0, hostUrl, identity:{
+      giteaUrl:'http://gitea.test', clientId:'fixture', clientSecret:'fixture', publicUrl:'http://coffee.test',
+      sharedHost:true, routes:() => ({
+        '1':{hostUrl, hostToken:'fixture', legacyDefault:true}, '2':{hostUrl, hostToken:'fixture'},
+      }),
+      fetch:async (url, options) => {
+        if (String(url).includes('access_token')) return Response.json({access_token:new URLSearchParams(String(options?.body)).get('code')});
+        const id = Number(new Headers(options?.headers).get('authorization')?.replace('Bearer ', ''));
+        return Response.json({id, login:id === 1 ? 'alice' : 'bob', active:true});
+      },
+    },
+  });
+  await web.start();
+  const base = `http://127.0.0.1:${web.address().port}`;
+  const login = async (id: number) => {
+    const start = await fetch(base + '/auth/login', {redirect:'manual'});
+    const state = new URL(start.headers.get('location')!).searchParams.get('state');
+    const result = await fetch(base + `/auth/callback?state=${state}&code=${id}`, {
+      redirect:'manual', headers:{cookie:start.headers.get('set-cookie')!.split(';')[0]},
+    });
+    expect(result.status).toBe(302);
+    return result.headers.get('set-cookie')!.split(';')[0];
+  };
+  const post = (cookie: string, body: object, origin = 'http://coffee.test') => fetch(base + '/api/conversation-relay', {
+    method:'POST', headers:{cookie, origin, 'content-type':'application/json'}, body:JSON.stringify(body),
+  });
+  const send = {action:'send', conversationId:'source-task', peer:'2/target-task', requestId:randomUUID(), text:'Synthetic request'};
+  const grant = {action:'allow', conversationId:'target-task', peer:'1/source-task', permissions:['send']};
+  const control = {conversationId:'source-task', peer:'2/target-task'};
+  try {
+    const alice = await login(1), bob = await login(2);
+    expect((await post('', send)).status).toBe(401);
+    expect((await post(alice, send, 'http://other.test')).status).toBe(403);
+    expect((await post(alice, send)).status).toBe(403);
+    expect((await post(alice, grant)).status).toBe(403);
+    expect((await post(bob, grant)).status).toBe(200);
+    expect((await post(alice, {...send, conversationId:'other-task'})).status).toBe(403);
+    expect((await post(alice, {...send, sourceAccountId:'2'})).status).toBe(400);
+    const start = {...send, action:'start'};
+    expect((await post(alice, start)).status).toBe(200);
+    await expect.poll(() => target.history.length).toBe(1);
+    expect(target.history[0]).toMatchObject({kind:'user', text:expect.stringContaining('来源账号：alice')});
+    expect((await post(alice, {...control, action:'stop'})).status).toBe(403);
+    expect((await post(alice, {...control, action:'context'})).status).toBe(403);
+    expect((await post(bob, {...grant, permissions:['send','stop','context']})).status).toBe(200);
+    target.history.push({kind:'tool', id:'hidden', name:'fixture', args:{}, result:'private-tool-output'});
+    const context = await post(alice, {...control, action:'context'});
+    expect(context.status).toBe(200);
+    expect(await context.json()).toMatchObject({entries:[{kind:'user', text:expect.stringContaining('Synthetic request')}]});
+    const queued = {...send, requestId:randomUUID(), text:'Next message'};
+    expect((await post(alice, queued)).status).toBe(200);
+    expect((await post(alice, queued)).status).toBe(200);
+    expect(target.history.some(item => item.kind === 'user' && item.text.includes('Next message'))).toBe(false);
+    expect(await (await post(alice, {...control, action:'stop'})).json()).toEqual({stopped:true});
+    await expect.poll(() => target.history.filter(item => item.kind === 'user' && item.text.includes('Next message')).length).toBe(1);
+    expect(await (await post(alice, {...control, action:'stop'})).json()).toEqual({stopped:true});
+    expect((await post(bob, {action:'revoke', conversationId:'target-task'})).status).toBe(200);
+    expect((await post(alice, {...send, requestId:randomUUID()})).status).toBe(403);
+    expect(sourceFactory.sessions.size).toBe(0);
+  } finally {
+    await web.close();
+    await host.close();
+    await rm(root, {recursive:true, force:true});
+  }
+}, 15000);

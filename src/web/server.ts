@@ -1,3 +1,4 @@
+import { parseRelayInput, RELAY_BODY_BYTES, RELAY_PATH } from '../shared/conversation-relay.js';
 import { publicPluginReleases } from '../shared/plugin-release.js';
 import {githubSecret} from '../shared/github-credentials.js';
 import {Restarts,RestartError,type RestartOptions} from './restart.js';
@@ -238,6 +239,28 @@ export class WebServer {
         let input;try{input=await readJson(request,1024,5000);}catch{json(response,400,{error:'invalid_restart_request'});return;}
         json(response,202,await this.restarts.request(owner,input));
       }catch(error){json(response,error instanceof RestartError?error.status:503,{error:error instanceof RestartError?error.code:'restart_unavailable'});}return;
+    }
+    if (path === RELAY_PATH) {
+      response.setHeader('cache-control', 'no-store');
+      const session = await this.identity?.authorize(request);
+      if (!session) { json(response, 401, {error:'请先登录'}); return; }
+      if (!this.identity!.relayEnabled) { json(response, 404, {error:'当前部署未启用跨用户投递'}); return; }
+      if (request.method !== 'POST') { json(response, 405, {error:'Use POST'}); return; }
+      if (!this.identity!.originAllowed(request)) { json(response, 403, {error:'Invalid origin'}); return; }
+      let body;
+      try { body = await readJson(request, RELAY_BODY_BYTES, 10000); }
+      catch { json(response, 400, {error:'投递请求无效或消息过长'}); return; }
+      const input = parseRelayInput(body);
+      if (!input) { json(response, 400, {error:'请检查对话地址和消息内容'}); return; }
+      const peer = input.peer && this.identity!.relayPeer(session, input.peer.accountId);
+      if (input.peer && !peer) { json(response, 403, {error:'目标对话未授权或不可用'}); return; }
+      try {
+        const result = await this.hostApi(session.route, RELAY_PATH, 'POST',
+          { input: body, sourceAccountId: session.id, targetScope: peer?.user ?? null }, session.login);
+        if (result.status === 401) { await result.body?.cancel(); throw Error('Host authorization unavailable'); }
+        json(response, result.status, await result.json());
+      } catch { json(response, 502, {error:'投递结果未确认，请先核对目标队列'}); }
+      return;
     }
     if(path === '/api/client-address') {
       if(this.identity && !await this.identity.authorize(request)) {json(response,401,{error:'Login required'});return;}

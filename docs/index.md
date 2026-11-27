@@ -160,6 +160,8 @@ Start with [the repository map](../REPOSITORIES.md) before choosing a source dir
 
 ## Read by task
 
+- [Cross-user conversation commands](spec/cross-user-messaging.md): destination-owned authorization, input queue, stop and recent dialogue.
+
 - Source reconciliation or release: [comparison and acceptance](reviews/repository-unification-20260927.md), [AGENTS.md](../AGENTS.md), [BACKLOG.md](../BACKLOG.md).
 - Product workbench: [Arena navigation](spec/arena-navigation.md), [Context Usage](spec/context-usage.md), [task directories](spec/conversation-workspaces.md), [upgrade-safe task bundles](spec/task-storage.md), [Skills](spec/skill-management.md).
 - Existing Gitea repository picker: [contract](spec/gitea-workspaces.md#existing-gitea-repository-selection-2026-09-30), [Server #5](https://github.com/awangs1986/pi-coffee-server/issues/5).

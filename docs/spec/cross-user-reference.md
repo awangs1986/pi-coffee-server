@@ -38,6 +38,8 @@ the Skill's separate user confirmation.
 
 ## Delivery boundary
 
+The later [cross-user conversation commands](cross-user-messaging.md) use a separate, destination-owned grant for initiating an explicit operation from a specific source conversation.
+
 Server owns removal of the command and the account-scope policy. Cat Skills owns
 its generic takeover authorization and source-reading instructions. Installed
 Skill copies must be updated through the managed Skill mechanism; a source change

@@ -1,3 +1,5 @@
+import { parseRelayInput, relayAccountId, relayAddress, RELAY_BODY_BYTES, RELAY_PATH, RELAY_REQUEST_PREFIX } from '../shared/conversation-relay.js';
+import { ConversationRelayStore, RelayError, relayContext, relayDenied, relayGeneration, relayReady } from './conversation-relay.js';
 import { publicPluginReleases, type PluginRelease } from '../shared/plugin-release.js';
 import { AnswerDeliveries, DELIVERY_MESSAGE_KEY } from './answer-deliveries.js';
 import {blocksTaskInteraction,holdTaskLifecycle,requireTaskIdle} from './task-lifecycle.js';
@@ -324,6 +326,21 @@ export class HostServer {
     if(req.url==='/api/backup'&&!identified)return withBackupRequestIdentity(actor,user??LEGACY_BACKUP_SCOPE,()=>this.handleApi(req,res,admitted,true));
     let slot:UserSlot;
     try {slot=await this.slotFor(user);} catch {json(res,503,{error:"User scope unavailable"});return;}
+    if (req.url === RELAY_PATH) {
+      res.setHeader('cache-control', 'no-store');
+      if (req.method !== 'POST') { json(res, 405, {error:'Use POST'}); return; }
+      if (!actor || !this.scopeForUser) { json(res, 403, {error:'跨用户投递不可用'}); return; }
+      let envelope;
+      try { envelope = await readJson(req, RELAY_BODY_BYTES + 1024, 10000); }
+      catch { json(res, 400, {error:'投递请求无效'}); return; }
+      try {
+        json(res, 200, await this.relayConversation(slot, actor, envelope));
+      } catch (error) {
+        if (error instanceof RelayError) json(res, error.status, {error:error.message});
+        else json(res, 409, {error:'对话暂不可用或投递结果未确认，请核对目标队列'});
+      }
+      return;
+    }
     if(req.method==='POST'&&req.url!=='/api/backup'&&slot.workspaces?.backupWriterFence&&!admitted){
       try{return await slot.workspaces.backupWriterFence.runWriter('platform',()=>this.handleApi(req,res,true));}catch(error){if(error instanceof BackupError&&['writers_active','writers_unknown','capture_revoked'].includes(error.code)){json(res,409,{error:'Task storage is fenced by an unfinished recovery or source operation'});return;}throw error;}
     }
@@ -982,6 +999,87 @@ export class HostServer {
     this.slots.set(key, created);
     created.catch(() => this.slots.delete(key));
     return created;
+  }
+
+  private async relayConversation(sender: UserSlot, actor: string, envelope: Record<string, unknown>) {
+    const input = parseRelayInput(envelope?.input);
+    if (!input || !envelope || typeof envelope !== 'object') throw relayDenied();
+    const scope = envelope.targetScope === null ? undefined : normalizeUsername(envelope.targetScope);
+    const sourceAccountId = envelope.sourceAccountId;
+    if (!sender.workspaces || !relayAccountId(sourceAccountId) ||
+        sender.user !== undefined && sender.user !== 'gitea-' + sourceAccountId ||
+        input.peer && (input.peer.accountId === sourceAccountId || scope === sender.user ||
+          scope !== undefined && scope !== 'gitea-' + input.peer.accountId ||
+          envelope.targetScope !== null && !scope)) throw relayDenied();
+
+    const source = await sender.workspaces.lookup(input.conversationId);
+    if (!relayReady(source)) throw relayDenied();
+    const ownAddress = relayAddress({accountId:sourceAccountId, conversationId:source.id});
+    const remote = input.action === 'send' || input.action === 'start' || input.action === 'stop' || input.action === 'context';
+    const target = remote ? await this.slotFor(scope) : sender;
+    const destinationId = remote ? input.peer.conversationId : source.id;
+    const workspaces = target.workspaces;
+    if (!workspaces || remote && workspaces.root === sender.workspaces.root) throw relayDenied();
+
+    const operate = async () => {
+      const release = holdTaskLifecycle(target.lifecycleLocks, [destinationId]);
+      try {
+        const task = await workspaces.lookup(destinationId);
+        if (!relayReady(task)) throw relayDenied();
+        const store = new ConversationRelayStore(workspaces.root, destinationId);
+        const state = await store.read();
+        const generation = relayGeneration(task);
+        if (input.action === 'allow' || input.action === 'revoke') {
+          state.grant = input.action === 'allow' ? {source:relayAddress(input.peer), generation, permissions:input.permissions} : undefined;
+          await store.write(state);
+        }
+        if (input.action === 'status' || input.action === 'allow' || input.action === 'revoke') {
+          const grant = state.grant?.generation === generation ? state.grant : undefined;
+          return { address: ownAddress, allowedSource: grant?.source ?? null, permissions: grant?.permissions ?? [] };
+        }
+        const permission = input.action === 'start' ? 'send' : input.action;
+        if (state.grant?.source !== ownAddress || state.grant.generation !== generation ||
+            !state.grant.permissions.includes(permission)) throw relayDenied();
+        const capabilities = await target.factory.capabilities?.(task.id) ?? capabilitiesFor(task.engine ?? 'pi');
+        if (input.action === 'stop') {
+          const session = target.registry.get(task.id);
+          const run = session?.currentRequestId;
+          if (!session || !run || !capabilities.stop) return { stopped:false };
+          await session.abort(run);
+          return { stopped:true };
+        }
+        if (input.action === 'context') {
+          const session = target.registry.get(task.id);
+          const page = session ? await session.displayPage('compact').catch(() => undefined) : undefined;
+          if (page) return relayContext(page);
+          const indexed = await target.index?.page(task.id, {displayMode:'compact'});
+          if (!indexed || indexed.sourceFreshness !== 'current' || !indexed.lastSourceCheckAt) {
+            throw new RelayError(409, '目标对话没有可用的近期记录，请让对方打开对话完成同步后再试');
+          }
+          return relayContext(indexed);
+        }
+        if (!('text' in input) || !capabilities.followUp) throw relayDenied();
+        if (input.action === 'start' && target.registry.get(task.id)?.isBusy) {
+          throw new RelayError(409, '目标对话正在运行或已有排队消息，请使用 send 排队');
+        }
+        await workspaces.cwd(task.id);
+        const text = `[PI Coffee 跨用户来信]\n来源账号：${actor}\n来源对话：${ownAddress}\n\n${input.text}`;
+        return store.deliver(state, ownAddress, input.requestId, text, async () => {
+          const session = await target.registry.connect(task.id);
+          const current = await workspaces.lookup(task.id);
+          const currentSource = await sender.workspaces!.lookup(input.conversationId);
+          if (!relayReady(current) || relayGeneration(current) !== generation || !relayReady(currentSource) ||
+              relayGeneration(currentSource) !== relayGeneration(source)) throw relayDenied();
+          if (session.wasInterrupted) throw Error('Target conversation was interrupted');
+          if (input.action === 'start' && session.isBusy) {
+            throw Error('Target conversation is already busy');
+          }
+          await session.enqueue('follow_up', text, undefined, RELAY_REQUEST_PREFIX + randomUUID());
+        });
+      } finally { release(); }
+    };
+    const fence = workspaces.backupWriterFence;
+    return fence && input.action !== 'status' && input.action !== 'context' ? fence.runWriter('platform', operate) : operate();
   }
 
   private workspaceRead(slot: UserSlot, key: string, read: () => Promise<unknown>): Promise<unknown> {
@@ -1665,6 +1763,7 @@ class HostSocket implements SessionSink {
     if(generation&&(this.recoveryGeneration!==generation||frame.recoveryGeneration!==generation))throw new BackupError('recovery_generation_required','This task was restored. Review its current history and explicitly submit a new input; old pending messages remain drafts.');
   }
   private async prompt(frame: Extract<ClientFrame, { type: "prompt" }>): Promise<void> {
+    if (frame.requestId.startsWith(RELAY_REQUEST_PREFIX)) throw Error('Reserved Host request ID');
     const originSession=this.session,originGeneration=originSession?.commandGeneration;
     await this.assertRecoveryInput(frame);
     if(this.workspaces && this.session && await this.workspaces.isArchived(this.session.id)) throw new Error("Restore the archived conversation first");
