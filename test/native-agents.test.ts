@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {afterEach,it,expect,vi} from 'vitest';
 import {IDBFactory,IDBDatabase as FakeIDBDatabase} from 'fake-indexeddb';
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();history.replaceState(null,'','/');localStorage.clear();sessionStorage.clear();vi.resetModules();});
-async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUser?:string,workspaceRead?:Promise<void>,nativeReady=false){
+async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUser?:string,workspaceRead?:Promise<void>,nativeReady=false,receiptState?:string){
  document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
  Object.defineProperty(window,'matchMedia',{value:(query:string)=>({matches:wide && query.includes('min-width'),addEventListener(){}}),configurable:true});Element.prototype.scrollTo=vi.fn();
  const sidebar:{pinned?:string[];showGroups?:boolean;assignments:Record<string,string|null>;collapsed:string[];groups?:Array<{id:string;name:string}>;hiddenProjects?:string[]}={assignments:{} as Record<string,string|null>,collapsed:[] as string[]};
@@ -12,6 +12,15 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
  vi.stubGlobal('WebSocket',Socket);
  vi.stubGlobal('fetch',vi.fn(async(url:any,init:any)=>{
   if(url==='/api/skills') {const body=JSON.parse(init.body);requests.push(body);return {ok:true,status:200,json:async()=>body.action==='discover'?{revision:'a'.repeat(40),skills:[{name:'demo',description:'Demo skill',subdir:'skills/demo',installed:false},{name:'other',description:'Other skill',subdir:'skills/other',installed:false}],warnings:[]}:body.action==='detail'?{content:'---\nname: sample\ndescription: Fixture skill.\n---\n<script>not executable</script>'}:body.action==='list'?{directory:'/home/demo/.pi/agent/skills',skills:[{id:'skill-1',name:'sample',description:'Fixture skill.',managed:true,enabled:true,path:'/home/demo/.pi/agent/skills/sample/SKILL.md',revision:'abcdef123456',repoUrl:'https://example.com/skills.git',ref:'main',subdir:'skills/sample'}],warnings:[]}:({ok:true})};}
+  const receiptRoute=typeof url==='string'&&/^\/api\/conversations\/([^/]+)\/commands\?/.exec(url);
+  if(receiptRoute){
+   if(!receiptState||receiptState==='live')return new Response(null,{status:404});
+   const query=new URL(url,'http://fixture').searchParams;
+   return new Response(JSON.stringify({
+    userScope:receiptState==='foreign'?'other-owner':authUser,conversationId:decodeURIComponent(receiptRoute[1]),bindingEpoch:'binding-1',
+    commands:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState}],
+   }));
+  }
   if(url==='/auth/me'&&authUser)return {ok:true,status:200,json:async()=>({auth:true,user:authUser})};
   if(url==='/api/workspace'&&!init?.body)await workspaceRead;
   if(url==='/api/me')return {ok:true,json:async()=>null};
@@ -966,6 +975,27 @@ it.each(['pi','codex'])('preserves an unacknowledged %s message after disconnect
  const recover=[...document.querySelectorAll<HTMLButtonElement>('#thread button')].find(b=>b.textContent==='恢复到输入框');expect(recover).toBeDefined();recover!.click();
  expect(prompt.value).toBe('Do not lose this instruction');expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
+it.each(['running','settled','live','accepted','uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
+ const app=await setup(false,false,true,false,'own-coffee',undefined,false,receiptState);
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
+ const opened={type:'opened',sessionId:id,engine:'codex',state:{}};
+ ws.receive(opened);ws.receive({type:'history',sessionId:id,entries:[]});
+ const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;
+ prompt.value='继续';prompt.dispatchEvent(new Event('input'));document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:1'}));
+ await vi.advanceTimersByTimeAsync(50);
+ const next=app.sockets.at(-1);expect(next).not.toBe(ws);
+ next.receive(opened);
+ next.receive({type:'history',sessionId:id,entries:[{kind:'user',id:'user-1',text:'继续'}]});
+ if(receiptState==='live')next.receive({type:'event',sessionId:id,requestId:app.frames.find(f=>f.type==='prompt').requestId,cursor:1,event:{type:'run_started'}});
+ await vi.advanceTimersByTimeAsync(500);
+ const thread=document.querySelector('#thread')!;
+ expect(thread.textContent).toContain('继续');
+ expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live'].includes(receiptState));
+ expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
+});
+
 it('rejects an oversized prompt before sending and keeps the composer draft',async()=>{
  const app=await setup();document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
@@ -1154,6 +1184,7 @@ it('preserves the private prompt outbox when another tab invalidates only transc
  const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;prompt.value='Keep my unconfirmed instruction';prompt.dispatchEvent(new Event('input'));document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
  window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:other-tab-archive'}));await vi.advanceTimersByTimeAsync(20);
  const next=app.sockets.at(-1);next.receive(opened);next.receive({type:'history',sessionId:'outbox-other-tab',entries:[]});
+ await vi.advanceTimersByTimeAsync(50);
  expect(document.querySelector('#thread')!.textContent).toContain('Keep my unconfirmed instruction');
  expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });

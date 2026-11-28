@@ -304,13 +304,44 @@ function closeMishuPanels(){mishuMemory?.close();mishuEvidence?.close();mishuUsa
 // Never infer acceptance from matching history text or resend automatically.
 const promptOutbox=new Map();
 function abandonPromptDelivery(reason="连接已切换"){
-  for(const item of promptOutbox.values())if(item.user===currentUser&&!item.uncertain){item.uncertain=true;item.reason=reason;}
+  for(const item of promptOutbox.values())if(item.user===currentUser&&!item.uncertain){item.uncertain=true;item.reason=reason;item.checkReceipt=true;}
   pendingDelivery=null;
+}
+function confirmPromptDelivery(id) {
+  const item=promptOutbox.get(id);
+  if(item?.optimistic)delete item.optimistic.pendingRequestId;
+  item?.card?.remove();
+  promptOutbox.delete(id);
+  if(pendingDelivery===id)pendingDelivery=null;
+}
+function verifyUncertainPrompt(id,item) {
+  if(!item.checkReceipt||!item.user||!opened||item.recoveryGeneration!==activeRecoveryGeneration)return false;
+  const epoch=connectionEpoch,binding=activeBindingEpoch;
+  if(item.receiptEpoch===epoch)return item.receiptPending;
+  item.receiptEpoch=epoch;item.receiptPending=true;
+  const current=()=>connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
+    activeRecoveryGeneration===item.recoveryGeneration&&activeBindingEpoch===binding&&promptOutbox.get(id)===item;
+  void (async()=>{
+    try {
+      let receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      if(current()&&(!receipt||['accepted','delivering'].includes(receipt.state))){
+        // The original socket may close while Host is still committing acceptance.
+        await new Promise(resolve=>setTimeout(resolve,400));
+        if(current())receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      }
+      if(current()&&['running','settled'].includes(receipt?.state))confirmPromptDelivery(id);
+    }catch { /* Keep the recovery copy when its receipt is unavailable. */ }
+    finally{
+      if(item.receiptEpoch===epoch)item.receiptPending=false;
+      if(current())renderUncertainPrompts();
+    }
+  })();
+  return true;
 }
 function renderUncertainPrompts(){
   for(const [id,item] of promptOutbox){
     if(item.user!==currentUser||item.task!==activeId||!item.uncertain)continue;
-    if(item.card?.isConnected)continue;
+    if(verifyUncertainPrompt(id,item)||item.card?.isConnected)continue;
     const recovery=pushNote('请求交付状态尚不确定，不会自动重发。请核查历史后再决定是否重试。',true);recovery.cacheOmit=true;
     const card=recovery.node;
     item.card=card;
@@ -2218,7 +2249,7 @@ function handleFrame(frame, ws) {
       if(frame.operation==='set_display_mode'&&frame.requestId===displayRequest){clearTimeout(displayTimer);displayRequest=null;return;}
       // Acceptance is known even if the connection drops before the turn ends.
       if(frame.operation==='prompt')admittedPrompt=frame.requestId;
-      if(['prompt','steer','follow_up'].includes(frame.operation)){const accepted=promptOutbox.get(frame.requestId);if(accepted?.optimistic)delete accepted.optimistic.pendingRequestId;accepted?.card?.remove();promptOutbox.delete(frame.requestId);if(frame.requestId===pendingDelivery)pendingDelivery=null;}
+      if(['prompt','steer','follow_up'].includes(frame.operation))confirmPromptDelivery(frame.requestId);
       if(frame.operation==='ui_response'){confirmUiAnswer(frame.requestId);return;}
       if(frame.operation==='rename_session' && pendingRenames.has(frame.requestId)){
         const renamed=pendingRenames.get(frame.requestId);pendingRenames.delete(frame.requestId);
@@ -2244,8 +2275,11 @@ function handleFrame(frame, ws) {
     case 'resync_required':
       pushNote('正在运行的这一段输出有部分未能补放；已完成的消息以上方历史为准。');
       return;
-    case 'event':
+    case 'event': {
       if(frame.sessionId!==activeId)return;
+      const submitted=promptOutbox.get(frame.requestId);
+      if(submitted&&submitted.task===activeId&&submitted.user===currentUser&&submitted.recoveryGeneration===activeRecoveryGeneration&&
+        ['agent_start','run_started'].includes(frame.event?.type))confirmPromptDelivery(frame.requestId);
       if(frame.displayMode&&frame.displayMode!==displayMode&&isProcessEvent(frame.event)){
         return;
       }
@@ -2258,6 +2292,7 @@ function handleFrame(frame, ws) {
       handleEvent(frame.event || {},{replayed:Number.isSafeInteger(frame.cursor)&&frame.cursor<=openedEventCursor});
       maybeReadCompletion();scheduleRecentThread();
       return;
+    }
     case 'error':
       if(goalControls.receive(frame))return;
       if(agentSaveBusy&&frame.requestId&&[modelPending,thinkingPending,contextPending,speedPending?.id].includes(frame.requestId))agentSaveFailure=frame.message;
@@ -3472,13 +3507,13 @@ function submitPrompt(text, images) {
   const wireText = files.length
     ? text + '\n\n[已上传到工作目录的文件]\n' + files.map((f) => `- ${f.path} (${formatBytes(f.size)})`).join('\n')
     : text;
-  const frame = { v: 1, type: 'prompt', requestId: requestId('web'), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
+  const frame = { v: 1, type: 'prompt', requestId: 'web-'+randomId(), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
   if (images && images.length && supports("images")) frame.images = images;
   if (mode !== 'prompt') frame.mode = mode;
   const bytes=new TextEncoder().encode(JSON.stringify(frame)).byteLength;
   if(bytes>1024*1024){toast('消息或图片超出发送上限，请缩小图片或拆分内容；内容仍保留在输入框',6000);return false;}
   if(promptOutbox.size>=20 || [...promptOutbox.values()].reduce((sum,item)=>sum+item.bytes,bytes)>8*1024*1024){toast('请先核查并处理未确认消息，内容仍保留在输入框',6000);return false;}
-  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false});
+  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false,recoveryGeneration:activeRecoveryGeneration});
   if (mode !== 'prompt') queuedRequests.add(frame.requestId);
   if (mode === 'prompt') {
     if(!conversationDisplay.indexed){const optimistic=pushUser(text, images, undefined, files);optimistic.pendingRequestId=frame.requestId;promptOutbox.get(frame.requestId).optimistic=optimistic;}
@@ -3490,7 +3525,7 @@ function submitPrompt(text, images) {
   setTimeout(()=>{
     const item=promptOutbox.get(frame.requestId);
     if(!item||item.uncertain)return;
-    item.uncertain=true;item.reason='20 秒内未收到发送确认';
+    item.uncertain=true;item.reason='20 秒内未收到发送确认';item.checkReceipt=true;
     if(item.user===currentUser&&item.task===activeId)renderUncertainPrompts();
   },20000);
   if(!send(frame)){promptOutbox.get(frame.requestId).uncertain=true;pendingDelivery=null;if(mode==='prompt')setStreaming(false);renderUncertainPrompts();}
