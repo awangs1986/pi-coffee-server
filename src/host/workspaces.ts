@@ -16,7 +16,7 @@ import type {TakeoverState,TakeoverSegment} from "./takeover.js";
 import {checkedTaskRoot,claimTaskRoot,prepareTaskRoot,writeTaskJson} from './task-storage.js';
 import type {AgentHistory} from './agent-adapter.js';
 import {parseGitHubRepository} from './github.js';
-import { CHAT_ENGINES, parseAgentEngine, type AgentEngine, type SessionSummary } from "../shared/protocol.js";
+import { CHAT_ENGINES, CONTEXT_RESET_ENGINES, parseAgentEngine, type AgentEngine, type SessionSummary } from "../shared/protocol.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID, createHash } from "node:crypto";
@@ -642,7 +642,7 @@ export class Workspaces {
   },()=>this.conversationLock(id));}
   async commitContextReset(id:string,operation:{id:string;expectedNativeId:string;title?:string},nativeId:string){return this.mutate(async()=>{
     const c=this.conversation(id);
-    if(c.workspaceKind!=='chat'||!CHAT_ENGINES.includes(c.engine??'pi')||c.archived||c.cleanupStarted||c.workspaceRemoved||c.creationState!=='ready')throw new Error('Only an active Pi or Codex Chat can clear context');
+    if(c.workspaceKind!=='chat'||!CONTEXT_RESET_ENGINES.includes(c.engine??'pi')||c.archived||c.cleanupStarted||c.workspaceRemoved||c.creationState!=='ready')throw new Error('Only an active Pi or Codex Chat can clear context');
     if((c.nativeBinding?.id??c.id)!==operation.expectedNativeId)throw new Error('Context changed; refresh before clearing');
     const previous={retainedNativeBindings:c.retainedNativeBindings,retiredOperationIds:c.retiredOperationIds,nativeBinding:c.nativeBinding,contextReset:c.contextReset,retainedNativeIds:c.retainedNativeIds,lastRunStatus:c.lastRunStatus,completionId:c.completionId,completedAt:c.completedAt,nativeContextEmpty:c.nativeContextEmpty,acceptedRequestIds:c.acceptedRequestIds,takeoverSegments:c.takeoverSegments,takeover:c.takeover,takeoverTitle:c.takeoverTitle};
     this.retainNativeHistory(c,[...(c.takeoverSegments??[]).map(segment=>({engine:segment.from,nativeId:segment.nativeId})),{engine:c.engine??'pi',nativeId:operation.expectedNativeId},...(c.takeover?.nativeId?[{engine:c.takeover.to,nativeId:c.takeover.nativeId}]:[])],[...(c.takeoverSegments??[]).map(segment=>segment.id),c.takeover?.id,c.contextReset?.id,operation.id]);
@@ -755,7 +755,7 @@ export class Workspaces {
     this.assertId(id);let c=this.state.conversations.find(c=>c.id===id);
     if(c && (c.engine ?? 'pi')!==engine)throw new Error('Task Agent is fixed at creation');
     if(c && c.workspaceKind!=='chat')throw new Error('Creation ID belongs to a different task');
-    if(!c && !CHAT_ENGINES.includes(engine))throw new Error('Chat is available with Pi or Codex; choose Work for this Agent');
+    if(!c && !CHAT_ENGINES.includes(engine))throw new Error('Choose a Chat-capable Agent or use Work');
     if(c && (!c.creationState || c.creationState==='ready')){await this.checkDirectory(c);return structuredClone(c);}
     const cwd=c?.cwd ?? (this.taskRoot ? join(this.taskRoot,id,'workspace') : join(this.chatRoot,id));
     if(!c){

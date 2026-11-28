@@ -12,7 +12,7 @@ import {trustedSourcePhysicalFence} from '../trusted-source-authority.js';
 import {RpcPiSessionFactory,piFactoryWriterBinding} from '../pi-adapter.js';
 import {CodexSessionFactory as BuiltinCodexFactory,codexFactoryWriterCustody,type CodexSessionFactoryOptions} from '../codex-adapter.js';
 import {CODEX_HANDOFF_VERSION,handoffSummaryPrompt,handoffSeedPrompt} from '../codex/handoff.js';
-import {AcpSession,acpArguments,initializeAcp,acpAuthentication} from './acp.js';
+import {AcpSession,acpArguments,initializeAcp,acpAuthentication,isAcpEngine,compatibleAntigravity,antigravityAuthRequired,ANTIGRAVITY_LOGIN_REQUIRED} from './acp.js';
 import {NativeSettingsStore} from './settings.js';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -20,7 +20,7 @@ import {applyForkSettings,forkTurn,HANDOFF_END,FORK_END,type ForkMode} from '../
 import {writeFile,readFile} from 'node:fs/promises';
 import {prepareTakeoverRecords,takeoverPrompt,reconstruct,priorHistory,withPriorHistory,type TakeoverState} from "../takeover.js";
 import type {AgentHistory,AgentHistoryRead,AgentSession} from "../agent-adapter.js";
-import { CHAT_ENGINES, capabilitiesFor, type AgentEngine } from "../../shared/protocol.js";
+import { CONTEXT_RESET_ENGINES, capabilitiesFor, type AgentEngine } from "../../shared/protocol.js";
 import { randomUUID } from "node:crypto";
 import { ClaudeSession, readClaudeHistory } from "./claude.js";
 import { readCodexHistory } from "../codex/history.js";
@@ -36,7 +36,7 @@ import { CodexSession } from "./codex.js";
 import { NativeProcess, nativeEnvironment, type NativeCommand } from "./process.js";
 const exec=promisify(execFile);
 export type BoundCodexOptions=Omit<CodexSessionFactoryOptions,'nativeCustody'|'cwd'|'onBound'|'envForSession'|'preparation'>;
-export interface NativeAgentOptions {codexSessionOptions?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>BoundCodexOptions;commandCustody?:NativeWriterCustody;managedCustody?:ManagedNativeCustody;beforeNativeExecution?:(engine:AgentEngine)=>Promise<void>; writerFence?:WriterAdmissionFence; beforeUnmanagedNative?:()=>Promise<void>; instructions?:(id?:string)=>Promise<string|undefined>; pi:AgentSessionFactory;workspaces:Workspaces;codex?:NativeCommand;claude?:NativeCommand;cursor?:NativeCommand;grok?:NativeCommand;codexSessionFactory?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>AgentSessionFactory;legacyCodex?:AgentSessionFactory;codexSummary?:(cwd:string,id:string)=>Promise<import("../agent-adapter.js").AgentSessionListing|undefined>;codexListings?:(cwd:string)=>Promise<import("../agent-adapter.js").AgentSessionListing[]>; }
+export interface NativeAgentOptions {codexSessionOptions?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>BoundCodexOptions;commandCustody?:NativeWriterCustody;managedCustody?:ManagedNativeCustody;beforeNativeExecution?:(engine:AgentEngine)=>Promise<void>; writerFence?:WriterAdmissionFence; beforeUnmanagedNative?:()=>Promise<void>; instructions?:(id?:string)=>Promise<string|undefined>; pi:AgentSessionFactory;workspaces:Workspaces;codex?:NativeCommand;claude?:NativeCommand;cursor?:NativeCommand;grok?:NativeCommand;antigravity?:NativeCommand;codexSessionFactory?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>AgentSessionFactory;legacyCodex?:AgentSessionFactory;codexSummary?:(cwd:string,id:string)=>Promise<import("../agent-adapter.js").AgentSessionListing|undefined>;codexListings?:(cwd:string)=>Promise<import("../agent-adapter.js").AgentSessionListing[]>; }
 /** Routes only by the durable Task binding; browser-provided native IDs are never accepted. */
 export class NativeAgentFactory implements AgentSessionFactory {
   private readonly imageImports=new Map<string,Promise<string|undefined>>();
@@ -144,16 +144,17 @@ export class NativeAgentFactory implements AgentSessionFactory {
     return {coordination:'unavailable',reports:'unavailable',reason:'MISHU 仅支持 Pi Chat 担任秘书；其他 Agent 可以作为管理目标'};
   }
   contextResetEngines():AgentEngine[]{
-    return CHAT_ENGINES.filter(engine=>engine==='pi'?Boolean(this.options.pi.resetNative):Boolean(this.options.codex&&this.hasCodexFactory()));
+    return CONTEXT_RESET_ENGINES.filter(engine=>engine==='pi'?Boolean(this.options.pi.resetNative):Boolean(this.options.codex&&this.hasCodexFactory()));
   }
-  forkModes(engine:"pi"|"codex"|"claude"|"cursor"|"grok"):ForkMode[]{
-    if(engine==='cursor'||engine==='grok')return [];
+  forkModes(engine:AgentEngine):ForkMode[]{
+    if(isAcpEngine(engine))return [];
     if(engine==='pi')return this.options.pi.forkNative?['native','handoff']:[];
     if(engine==='codex')return this.hasCodexFactory()?['native','handoff']:[];
     return this.options.claude?['handoff']:[];
   }
   async inspectForkSource(id:string){
     const task=await this.options.workspaces.lookup(id);if(!task)throw Error('Unknown Fork source');
+    if(task.engine&&isAcpEngine(task.engine))throw Error('This Agent does not expose a Fork source');
     const nativeId=task.nativeBinding?.id??id;
     if(task.engine==='codex'){
       const factory=await this.codexFactory(id,task.cwd);
@@ -224,7 +225,7 @@ export class NativeAgentFactory implements AgentSessionFactory {
     try {
       let read: AgentHistoryRead;
       if (engine === "pi") read = await this.options.pi.readHistory?.(nativeId) ?? unknownHistory(binding);
-      else if ((engine === "cursor" || engine === "grok")) read = unknownHistory(binding); // ACP has no verified passive native-history reader.
+      else if (isAcpEngine(engine)) read = unknownHistory(binding); // ACP has no verified passive native-history reader.
       else if (engine === "claude") read = this.options.claude ? await readClaudeHistory(this.options.claude, task.cwd, nativeId) : unknownHistory(binding);
       else {
         this.generation.set(sessionId, segment?.id ?? task.contextReset?.id ?? "original");
@@ -305,12 +306,32 @@ export class NativeAgentFactory implements AgentSessionFactory {
         const prepared=await this.command(config,["--version"],undefined,original.id),result=await exec(prepared.command,prepared.args,{env:prepared.env,timeout:5000,maxBuffer:8192});
         version=result.stdout.trim();
       } catch {return {...original,available:false,status:"unavailable",reason:"Native executable unavailable"};}
+      if(engine==="antigravity"){
+        if(version==="1.5.19")return this.antigravityReadiness({...original,version},config);
+        return {...original,...(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)?{version}:{}),status:'unsupported',reason:'Antigravity requires the verified CLI release 1.5.19'};
+      }
       const supported=original.id==="grok" ? /\b1\.0\.46\b/.test(version) : original.id==="cursor" ? /^2026\.10\.01-e373342$/.test(version) : original.id==="codex" ? /^codex-cli 0\.(154\.0|156\.1|159\.1|163\.0|170\.0)$/.test(version) : /\b2\.1\.280\b/.test(version);
       if(!supported)return {...original,version,available:false,status:"unsupported",reason:"Unsupported native CLI version; use the verified release"};
       try {
         const ready=await this.authentication(original.id as "codex"|"claude"|"cursor"|"grok",config);
         return {...original,version,available:ready,status:ready?"ready":"login_required",modelCatalog:original.id==="claude" || (original.id==="codex" && Boolean(this.options.legacyCodex?.modelCatalog)),authentication:ready?"configured" as const:"required" as const,reason:ready?undefined:"Native authentication required; configure this CLI on the User VM"};
       } catch {return {...original,version,available:false,status:"unverified",authentication:"unknown" as const,reason:"Native authentication status unavailable; inspect this CLI on the User VM"};}
+  }
+  private async antigravityReadiness(original:EngineAvailability,config:NativeCommand):Promise<EngineAvailability>{
+    const cwd=this.options.workspaces.root;
+    let release:(()=>void)|undefined,probe:NativeProcess|undefined;
+    try{
+      release=await this.admit(false);
+      probe=new NativeProcess(config,acpArguments('antigravity'),cwd,true);
+      const initialized=await initializeAcp(probe,5000);
+      if(!compatibleAntigravity(initialized))return {...original,status:'unsupported',reason:'Unsupported Antigravity ACP session protocol'};
+      const result=await probe.call('session/list',{cwd},5000);
+      if(!Array.isArray(result?.sessions))throw new Error('Unexpected Antigravity session-list response');
+      return {...original,available:true,status:'ready',modelCatalog:false,authentication:'configured',reason:undefined};
+    }catch(error){
+      if(antigravityAuthRequired(error))return {...original,status:'login_required',authentication:'required',reason:ANTIGRAVITY_LOGIN_REQUIRED};
+      return {...original,status:'unverified',authentication:'unknown',reason:'Antigravity native authentication status unavailable'};
+    }finally{try{await probe?.stop();}finally{release?.();}}
   }
   private async authentication(engine:"codex"|"claude"|"cursor"|"grok",config:NativeCommand):Promise<boolean> {
     if(engine==='grok'){
@@ -481,18 +502,20 @@ export class NativeAgentFactory implements AgentSessionFactory {
     if(task?.fork&&task.fork.status!=='completed')throw new Error(task.fork.error??'Fork preparation is not complete');
     if(!task && this.options.legacyCodex && (await this.legacyListings()).some(s=>s.id===sessionId))return this.options.legacyCodex.create({sessionId});
     if(!task && !(await this.readFactory(this.options.pi,()=>this.options.pi.list())).some(s=>s.id===sessionId))throw new Error("Unknown Task; create a Task with an explicit Agent first");
-    if(!task || (task.engine??"pi")==="pi")return this.options.pi.create({sessionId:task?.nativeBinding?.id??sessionId,workspaceSessionId:sessionId,requireExisting:Boolean(task?.takeoverSegments?.length||task?.contextReset||task?.recoveryReceipt)});
-    const readiness=await this.engineAvailability(task.engine!);if(!readiness?.available)throw new Error(readiness?.reason??"Agent unavailable");
-    const baseConfig=this.options[task.engine as "codex"|"claude"|"cursor"|"grok"];if(!baseConfig)throw new Error("Agent not configured");
+    const engine=task?.engine??"pi";
+    if(!task || engine==="pi")return this.options.pi.create({sessionId:task?.nativeBinding?.id??sessionId,workspaceSessionId:sessionId,requireExisting:Boolean(task?.takeoverSegments?.length||task?.contextReset||task?.recoveryReceipt)});
+    const readiness=await this.engineAvailability(engine);if(!readiness?.available)throw new Error(readiness?.reason??"Agent unavailable");
+    const baseConfig=this.options[engine];if(!baseConfig)throw new Error("Agent not configured");
     const config={...baseConfig,env:{...baseConfig.env,...await this.options.workspaces.runtimeEnvironment(sessionId)}};
     const cwd=await this.options.workspaces.file(sessionId,"");
     if(task.nativeBinding?.state==="starting" && !task.nativeBinding.id)throw new Error("Native start was uncertain; inspect it before recovery. No prompt was replayed.");
-    if(task.engine==='cursor'||task.engine==='grok'){
-      const settings=new NativeSettingsStore(join(await this.options.workspaces.dataRoot(sessionId),task.engine+'-settings.json'));
-      const session=new AcpSession(task.engine,config,cwd,task.nativeBinding,binding=>this.options.workspaces.setNativeBinding(sessionId,binding),settings,await this.options.instructions?.());
+    if(isAcpEngine(engine)){
+      const settings=new NativeSettingsStore(join(await this.options.workspaces.dataRoot(sessionId),engine+'-settings.json'));
+      const instructions=task.workspaceKind==='chat'?undefined:await this.options.instructions?.(engine==='antigravity'?sessionId:undefined);
+      const session=new AcpSession(engine,config,cwd,task.nativeBinding,binding=>this.options.workspaces.setNativeBinding(sessionId,binding),settings,instructions);
       try{return await session.start();}catch(error){await session.stop();throw error;}
     }
-    if(task.engine==="claude"){
+    if(engine==="claude"){
       if(!task.nativeBinding){task.nativeBinding={state:"prepared",requestedId:randomUUID()};await this.options.workspaces.setNativeBinding(sessionId,task.nativeBinding);}
       const extraDirs=task.taskRoot?[await this.options.workspaces.dataRoot(sessionId)]:[];
       const session=new ClaudeSession(config,cwd,task.nativeBinding!,binding=>this.options.workspaces.setNativeBinding(sessionId,binding),extraDirs,[await this.options.instructions?.(),await this.options.workspaces.forkInstructionForCwd(cwd)].filter(Boolean).join('\n'),false,new NativeSettingsStore(join(await this.options.workspaces.dataRoot(sessionId),'claude-settings.json')));
@@ -524,7 +547,7 @@ export class NativeAgentFactory implements AgentSessionFactory {
           ? await this.withFactory(metadata,()=>metadata.summaryForCwd(c.cwd,c.nativeBinding!.id!)).catch(()=>undefined)
           : c.engine==='pi'?piListings.find(s=>s.id===(c.nativeBinding?.id??c.id)):undefined;
       const preferences=c.engine==="claude"&&readable?await new NativeSettingsStore(join(c.taskRoot??join(c.cwd,".pi-coffee"),"claude-settings.json")).load().catch(()=>({name:undefined})):undefined;
-      return {...(preferences?.name?{name:preferences.name}:{}),createdAt:c.createdAt,updatedAt:c.createdAt,messageCount:c.takeoverSegments?.length?1:0,preview:c.engine==="codex"?"Codex Task":c.engine==="pi"?"Pi Task":c.engine==="cursor"?"Cursor Task":c.engine==="grok"?"Grok Build Task":"Claude Code Task",...(c.fork?{name:c.fork.title,preview:c.fork.title}:{}),...known,...(c.takeoverTitle?{preview:c.takeoverTitle}:{}),...(c.contextReset?.title&&!known?.name?{name:c.contextReset.title}:{}),id:c.id,engine:c.engine};
+      return {...(preferences?.name?{name:preferences.name}:{}),createdAt:c.createdAt,updatedAt:c.createdAt,messageCount:c.takeoverSegments?.length?1:0,preview:c.engine==="codex"?"Codex Task":c.engine==="pi"?"Pi Task":c.engine==="cursor"?"Cursor Task":c.engine==="grok"?"Grok Build Task":c.engine==="antigravity"?"Antigravity Task":"Claude Code Task",...(c.fork?{name:c.fork.title,preview:c.fork.title}:{}),...known,...(c.takeoverTitle?{preview:c.takeoverTitle}:{}),...(c.contextReset?.title&&!known?.name?{name:c.contextReset.title}:{}),id:c.id,engine:c.engine};
     };
     // Registry coalescing bounds whole-list refreshes; this bounds reads inside one list.
     const summaries:Awaited<ReturnType<typeof summarize>>[]=new Array(native.length);

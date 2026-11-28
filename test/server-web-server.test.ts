@@ -24,6 +24,7 @@ class FakeHost {
         response.writeHead(401).end();
         return;
       }
+      if (request.url === "/api/engines/antigravity/retry") {response.writeHead(200,{"content-type":"application/json"});response.end(JSON.stringify({engine:{id:"antigravity",available:true}}));return;}
       if (request.url === "/api/engines") {response.writeHead(200,{"content-type":"application/json"});response.end(JSON.stringify({engines:[{id:"pi",available:true},{id:"codex",available:true},{id:"claude",available:false}]}));return;}
       if (request.url === "/api/workspace" || request.url === "/api/skills") {
         if(request.method==="POST") {let body="";request.on("data",chunk=>body+=chunk);request.on("end",()=>{response.writeHead(200,{"content-type":"application/json"});response.end(JSON.stringify({forwarded:JSON.parse(body)}));});return;}
@@ -147,6 +148,8 @@ describe("Web gateway seam", () => {
     host=new FakeHost();await host.start();web=new WebServer({host:"127.0.0.1",port:0,hostUrl:host.url(),hostToken:"host-token"});await web.start();const base=`http://127.0.0.1:${web.address().port}`;
     const response=await fetch(base+"/api/engines");expect(response.status).toBe(200);expect((await response.json()).engines.map((e:any)=>e.id)).toEqual(["pi","codex","claude"]);
     expect((await fetch(base+"/api/engines",{method:"POST",headers:{origin:base}})).status).toBe(405);
+    const retry=await fetch(base+"/api/engines/antigravity/retry");expect(retry.status).toBe(200);expect(await retry.json()).toEqual({engine:{id:"antigravity",available:true}});
+    expect((await fetch(base+"/api/engines/antigravity/retry",{method:"POST",headers:{origin:base}})).status).toBe(405);
   });
   it("forwards Checkout synchronization actions without implementing Git in the gateway",async()=>{
     host=new FakeHost();await host.start();web=new WebServer({host:"127.0.0.1",port:0,hostUrl:host.url(),hostToken:"host-token"});await web.start();const base=`http://127.0.0.1:${web.address().port}`;

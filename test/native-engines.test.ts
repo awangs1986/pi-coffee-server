@@ -18,13 +18,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
-async function start(root?: string, native = false, kind: "codex" | "claude" | "cursor" | "grok" = "codex", extraEnv:Record<string,string>={}) {
+async function start(root?: string, native = false, kind: "codex" | "claude" | "cursor" | "grok" | "antigravity" = "codex", extraEnv:Record<string,string>={}) {
   root ??= await mkdtemp(join(tmpdir(), "coffee-native-"));
   if (!roots.includes(root)) roots.push(root);
   const workspaces = new Workspaces(join(root, "projects"));
   const pi = new RpcPiSessionFactory();
-  const command = { command: process.execPath, args: [join(import.meta.dirname, `fixtures/fake-${kind==="grok"?"cursor":kind}.mjs`)], env: { ...extraEnv, ...(kind==="grok"?{FIXTURE_GROK:"1"}:{}), CLAUDE_CONFIG_DIR: join(root, "native-home") } };
-  const factory = native ? new NativeAgentFactory({ pi, workspaces, [kind]: command }) : pi;
+  const command = { command: process.execPath, args: [join(import.meta.dirname, `fixtures/fake-${kind==="grok"||kind==="antigravity"?"cursor":kind}.mjs`)], env: { ...extraEnv, ...(kind==="grok"?{FIXTURE_GROK:"1"}:{}), ...(kind==="antigravity"?{FIXTURE_ANTIGRAVITY:"1"}:{}), CLAUDE_CONFIG_DIR: join(root, "native-home") } };
+  const factory = native ? new NativeAgentFactory({ pi, workspaces, [kind]: command, ...(kind==='antigravity'?{instructions:async(id?:string)=>id&&(await workspaces.lookup(id))?.workspaceKind==='chat'?undefined:'Fixture Work guidance'}:{}) }) : pi;
   const host = new HostServer({ port: 0, token: "test-token", workspaces, factory });
   hosts.push(host); await host.start();
   const url = `http://127.0.0.1:${host.address().port}/api/workspace`;
@@ -187,7 +187,7 @@ it("interrupts only the requested Task and keeps another native run alive across
   one.socket.close(); resumed.socket.close();
 });
 
-it("reports five Agent choices without activating unconfigured engines or falling back to Pi", async () => {
+it("reports six Agent choices without activating unconfigured engines or falling back to Pi", async () => {
   const app = await start();
   const base = `http://127.0.0.1:${app.host.address().port}`;
   expect((await fetch(base + "/api/engines")).status).toBe(401);
@@ -199,6 +199,7 @@ it("reports five Agent choices without activating unconfigured engines or fallin
     expect.objectContaining({ id: "claude", available: false, reason: expect.any(String) }),
     expect.objectContaining({ id: "cursor", available: false, reason: expect.any(String) }),
     expect.objectContaining({ id: "grok", available: false, reason: expect.any(String) }),
+    expect.objectContaining({ id: "antigravity", available: false, reason: expect.any(String) }),
   ]);
   const unavailable = await app.request({ action: "conversation", workspaceKind: "project", projectId:app.projectId, id: "no-native", engine: "codex" });
   expect(unavailable.status).toBe(409);
@@ -377,7 +378,7 @@ it('discovers Claude models before creation and restores confirmed model and eff
 });
 
 
-it.each(['cursor','grok'] as const)('keeps %s permission blocked across reconnect and drains Host follow-ups',async engine=>{
+it.each(['cursor','grok','antigravity'] as const)('keeps %s permission blocked across reconnect and drains Host follow-ups',async engine=>{
  const app=await start(undefined,true,engine);await app.request({action:'conversation',workspaceKind:'project',projectId:app.projectId,id:'cursor-permission',engine});
  const client=await connect(app.host,'cursor-permission');await client.next(f=>f.type==='opened');
  client.socket.send(JSON.stringify({v:1,type:'prompt',requestId:'p',text:'ask approval'}));
@@ -413,4 +414,60 @@ it('redacts Grok credentials in native model-control errors before browser deliv
  const app=await start(undefined,true,'grok',{FIXTURE_GROK_MODEL_ERROR:'1'});await app.request({action:'conversation',id:'grok-redaction',workspaceKind:'project',projectId:app.projectId,engine:'grok'});
  const client=await connect(app.host,'grok-redaction');await client.next(f=>f.type==='opened');client.socket.send(JSON.stringify({v:1,type:'set_model',provider:'grok',id:'cursor-other',requestId:'model'}));
  const error=await client.next(f=>f.type==='error'&&f.requestId==='model');expect(error.message).toContain('[redacted]');expect(error.message).not.toContain(['xai','synthetic','test','only'].join('-'));client.socket.close();
+});
+
+it.each([
+ [{},'ready'],
+ [{FIXTURE_AUTH_MISSING:'1'},'login_required'],
+ [{FIXTURE_UNSUPPORTED_ACP:'1'},'unsupported'],
+] as [Record<string,string>,string][])('reports Antigravity readiness without a model turn (%s)',async(env,status)=>{
+ const app=await start(undefined,true,'antigravity',env);
+ const url=`http://127.0.0.1:${app.host.address().port}/api/engines/antigravity`;
+ expect((await fetch(url)).status).toBe(401);
+ const response=await fetch(url,{headers:{authorization:'Bearer test-token'}});
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject({engine:{id:'antigravity',version:'1.5.19',status,available:status==='ready'}});
+});
+
+it('opens and reloads repository-free Antigravity Chat with its native model and thinking level',async()=>{
+ const app=await start(undefined,true,'antigravity');
+ const id='agy-chat';
+ const created=await app.request({action:'conversation',workspaceKind:'chat',id,engine:'antigravity'});
+ expect(created.status).toBe(200);
+ expect(await created.json()).toMatchObject({id,engine:'antigravity',workspaceKind:'chat'});
+ const client=await connect(app.host,id);
+ expect(await client.next(f=>f.type==='opened')).toMatchObject({engine:'antigravity',capabilities:{images:true,thinking:true,followUp:true,steer:false}});
+ client.socket.send(JSON.stringify({v:1,type:'set_model',provider:'antigravity',id:'cursor-other',requestId:'model'}));
+ await client.next(f=>f.type==='ack'&&f.requestId==='model');
+ client.socket.send(JSON.stringify({v:1,type:'set_thinking',level:'extra',requestId:'effort'}));
+ await client.next(f=>f.type==='ack'&&f.requestId==='effort');
+ client.socket.send(JSON.stringify({v:1,type:'prompt',text:'Private chat turn',requestId:'turn'}));
+ await client.next(f=>f.type==='event'&&f.event.type==='run_completed');
+ const before=(await (await app.request()).json()).conversations.find((task:any)=>task.id===id);
+ expect(before.nativeBinding).toMatchObject({state:'bound',id:expect.any(String)});
+ client.socket.close();await app.host.close();hosts.splice(hosts.indexOf(app.host),1);
+ const reopened=await start(app.root,true,'antigravity'),next=await connect(reopened.host,id);
+ expect((await next.next(f=>f.type==='history')).entries).toEqual(expect.arrayContaining([expect.objectContaining({kind:'user',text:'Private chat turn'})]));
+ next.socket.send(JSON.stringify({v:1,type:'get_models'}));
+ expect(await next.next(f=>f.type==='models')).toMatchObject({current:{provider:'antigravity',id:'cursor-other'},thinkingLevel:'extra',thinkingLevels:['medium','extra']});
+ const after=(await (await reopened.request()).json()).conversations.find((task:any)=>task.id===id);
+ expect(after.nativeBinding).toEqual(before.nativeBinding);
+ next.socket.send(JSON.stringify({v:1,type:'set_model',provider:'antigravity',id:'cursor-test',requestId:'switch-model'}));
+ await next.next(f=>f.type==='ack'&&f.requestId==='switch-model');
+ next.socket.close();await reopened.host.close();hosts.splice(hosts.indexOf(reopened.host),1);
+ const finalHost=await start(app.root,true,'antigravity'),finalClient=await connect(finalHost.host,id);
+ await finalClient.next(f=>f.type==='opened');
+ finalClient.socket.send(JSON.stringify({v:1,type:'get_models'}));
+ expect(await finalClient.next(f=>f.type==='models')).toMatchObject({current:{provider:'antigravity',id:'cursor-test'},thinkingLevel:'medium'});
+ finalClient.socket.close();
+});
+
+it('returns a fixed Antigravity error if a task initialization fails after successful readiness',async()=>{
+ const app=await start(undefined,true,'antigravity',{FIXTURE_TASK_INIT_ERROR:'1'});
+ const id='agy-invalid';
+ expect((await app.request({action:'conversation',workspaceKind:'chat',engine:'antigravity',id})).status).toBe(200);
+ const ws=await connect(app.host,id);
+ const error=await ws.next(f=>f.type==='error');
+ expect(error.message).toBe('Antigravity could not initialize its native session');
+ ws.socket.close();
 });

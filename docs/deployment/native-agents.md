@@ -37,9 +37,9 @@ owned by the CLI. For example, an existing read-only Codex configuration still
 rejects writes; the Adapter does not change it to a writable or bypass mode.
 Pi Harness variables, Skills and extension arguments are not injected.
 
-Deploy the compatible Host before the Server. `GET /api/engines` reports exactly
-Pi, Codex and Claude Code, their installation/version and local authentication readiness, and an explicit
-reason for disabled engines. This uses local version and native authentication status checks, not an
+Activate compatible Host and Web versions together. `GET /api/engines` reports
+Agent installation, version, local authentication readiness and a reason for
+disabled engines. This uses local version and native authentication status checks, not an
 API billing call or a guarantee that a provider will accept the next request.
 Codex first uses native `login status` for local configured-login readiness. If
 the native command reports no login (exit 1), `account/read` with refresh disabled
@@ -49,6 +49,37 @@ the local login is configured. Claude uses `auth status --json`. Only
 configured/required/unknown is exposed, never command output or account details.
 Native authentication is evaluated by the native engine. Expired credentials
 must be repaired using that engine on the VM; preserve the Task binding.
+
+## Antigravity CLI
+
+Install official `agy` **1.5.19** to an operator-managed path. Sign in with the
+same OS user and native environment that run the Host:
+
+```sh
+/absolute/path/to/agy acp --login
+```
+
+Set the Host service environment and use the normal activation procedure:
+
+```sh
+PI_COFFEE_ANTIGRAVITY_COMMAND=/absolute/path/to/agy
+PI_COFFEE_ANTIGRAVITY_SCOPE=gitea-42
+```
+
+Replace `gitea-42` with the authenticated Host route key for the authorized
+account. Gitea shared routing uses `gitea-<numeric ID>`. Local authentication
+uses the routed username. One Host
+process exposes its native Antigravity login to one scope. Omitting the scope
+selects only the unnamed legacy Host. Other named accounts see the engine as
+unconfigured. The Host disables CLI auto-update for the pinned runtime. Where
+the protected execution profile disallows unmanaged engines, Antigravity stays
+unavailable.
+
+After activation, query `GET /api/engines/antigravity` with the selected Web
+account. `ready` confirms a successful native session-list probe. Verify model
+access with one authenticated turn in that scope. See the
+[Antigravity contract](../spec/antigravity-cli.md) and
+[official installation instructions](https://antigravity.google/docs/getting-started?tab=cli).
 
 ## Verified transports
 

@@ -12,7 +12,7 @@ export const LEGACY_BACKUP_SCOPE='__legacy_default__';
 export const SERVICE_BACKUP_SCOPES={gitea:'__service_gitea__',bootstrap:'__service_bootstrap__',safety:'__service_safety__'} as const;
 export const isServiceBackupScope=(scope:string)=>Object.values(SERVICE_BACKUP_SCOPES).some(value=>value===scope);
 export const BACKUP_ENGINES=['pi','codex'] as const;
-export const DEFERRED_BACKUP_ENGINES=['claude','cursor','grok'] as const;
+export const DEFERRED_BACKUP_ENGINES:readonly AgentEngine[]=['claude','cursor','grok','antigravity'];
 const validScope=(value:string)=>value===LEGACY_BACKUP_SCOPE||normalizeUsername(value)===value;
 const safeId=(value:string)=>/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 const digest=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
@@ -93,7 +93,7 @@ export class BackupCoordinator {
  /** Invalidate metadata for an independent reader after another process seals a point. */
  refreshStatusInventory(){this.inventory=undefined;this.metadata.clear();}
  async status(scope:string,taskId:string,engine:AgentEngine):Promise<BackupTaskStatus>{
-  const key=this.key(scope,taskId),excluded=DEFERRED_BACKUP_ENGINES.includes(engine as typeof DEFERRED_BACKUP_ENGINES[number]);
+  const key=this.key(scope,taskId),excluded=DEFERRED_BACKUP_ENGINES.includes(engine);
   const base:BackupTaskStatus={taskId,engine,state:'unprotected',coverage:excluded?'excluded':'unavailable',checkpointId:null,captureAt:null,ageMs:null,stale:false,reason:excluded?'Deferred engine outside this release':'Native writer coverage is not verified'};
   if(excluded)return base;
   let cached=this.metadata.get(key);if(!cached){cached=this.findCheckpoint(scope,taskId,false);this.metadata.set(key,cached);void cached.catch(()=>this.metadata.delete(key));}const point=await cached;

@@ -15,7 +15,7 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
   if(url==='/auth/me'&&authUser)return {ok:true,status:200,json:async()=>({auth:true,user:authUser})};
   if(url==='/api/workspace'&&!init?.body)await workspaceRead;
   if(url==='/api/me')return {ok:true,json:async()=>null};
-  if(url==='/api/engines')return {ok:!legacy,json:async()=>({takeover:true,clearChatContext:true,chatEngines:['pi','codex'],contextResetEngines:['pi','codex'],engines:[{id:'pi',name:'Pi',available:true,modelCatalog:piCatalog},{id:'codex',name:'Codex',available:true,modelCatalog:catalog},{id:'claude',name:'Claude Code',available:nativeReady,modelCatalog:nativeReady,reason:'CLI unavailable'},{id:'cursor',name:'Cursor',available:nativeReady,modelCatalog:false},{id:'grok',name:'Grok Build',available:nativeReady,modelCatalog:false}]})};
+  if(url==='/api/engines')return {ok:!legacy,json:async()=>({takeover:true,clearChatContext:true,chatEngines:['pi','codex','antigravity'],contextResetEngines:['pi','codex'],engines:[{id:'pi',name:'Pi',available:true,modelCatalog:piCatalog},{id:'codex',name:'Codex',available:true,modelCatalog:catalog},{id:'claude',name:'Claude Code',available:nativeReady,modelCatalog:nativeReady,reason:'CLI unavailable'},{id:'cursor',name:'Cursor',available:nativeReady,modelCatalog:false},{id:'grok',name:'Grok Build',available:nativeReady,modelCatalog:false},{id:'antigravity',name:'Antigravity',available:nativeReady,modelCatalog:false}]})};
   const body=init?.body?JSON.parse(init.body):null;if(!body)return {ok:true,json:async()=>({projects,conversations,sidebar,vmId:'linux001',capabilities:{chatWorkspaces:true}})};
   requests.push(body);if(body.action==='takeover'){const task=conversations.find(c=>c.id===body.id);task.takeover??={id:'switch-1',status:'preparing',from:body.expectedEngine,to:body.engine};return {ok:true,json:async()=>task.takeover};}
   if(body.action==='sidebar_pin'){sidebar.pinned=body.pinned?[body.id,...(sidebar.pinned??[]).filter(id=>id!==body.id)]:(sidebar.pinned??[]).filter(id=>id!==body.id);return {ok:true,json:async()=>structuredClone(sidebar)};}
@@ -34,7 +34,7 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
 }
 it('fixes Agent at Task creation, scopes Model controls and ignores obsolete socket frames',async()=>{
  const app=await setup();const select=document.querySelector<HTMLSelectElement>('#task-engine')!;
- expect([...select.options].map(o=>o.value)).toEqual(['pi','codex','claude','cursor','grok']);expect(select.options[2].disabled).toBe(true);
+ expect([...select.options].map(o=>o.value)).toEqual(['pi','codex','claude','cursor','grok','antigravity']);expect(select.options[2].disabled).toBe(true);
  chooseWork();select.value='codex';select.dispatchEvent(new Event('change'));document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const created=app.requests.find(r=>r.action==='conversation');expect(created.engine).toBe('codex');expect(select.disabled).toBe(true);
  expect(app.frames.find(f=>f.type==='open')).toMatchObject({sessionId:created.id,nativeProtocol:1});
@@ -67,7 +67,7 @@ it.each(['pi','codex'])('shows the current %s model as a text-only existing conv
  expect([...button.querySelectorAll('svg')].every(icon=>!icon.classList.contains('hidden'))).toBe(true);
 });
 it('keeps Pi available and disables native choices on a legacy Host',async()=>{
- await setup(true);const options=[...document.querySelector<HTMLSelectElement>('#task-engine')!.options];expect(options.map(o=>o.disabled)).toEqual([false,true,true,true,true]);
+ await setup(true);const options=[...document.querySelector<HTMLSelectElement>('#task-engine')!.options];expect(options.map(o=>o.disabled)).toEqual([false,true,true,true,true,true]);
 });
 it('keeps the active Pi reply and Stop available after a rejected queued command',async()=>{
  const mode='follow_up';
@@ -1572,4 +1572,24 @@ it('keeps the persistent goal visible between turns and pauses/resumes only on n
  document.querySelector<HTMLButtonElement>('#new-task')!.click();await vi.advanceTimersByTimeAsync(10);
  expect(bar().hidden).toBe(true);
  ws.receive({type:'event',sessionId:id,event:{type:'goal_updated',goal}});expect(bar().hidden).toBe(true);
+});
+
+it('selects a ready Antigravity for Chat and reads settings only after opening the task',async()=>{
+ const app=await setup(false,false,true,false,undefined,undefined,true);
+ const select=document.querySelector<HTMLSelectElement>('#task-engine')!;
+ expect(select.querySelector<HTMLOptionElement>('option[value="antigravity"]')?.disabled).toBe(false);
+ expect(select.querySelector<HTMLOptionElement>('option[value="grok"]')?.disabled).toBe(true);
+ select.value='antigravity';select.dispatchEvent(new Event('change'));
+ expect(app.frames.some(f=>f.type==='get_model_catalog'&&f.engine==='antigravity')).toBe(false);
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const task=app.requests.find(r=>r.action==='conversation');
+ expect(task).toMatchObject({engine:'antigravity',workspaceKind:'chat'});
+ const ws=app.sockets[0];
+ ws.receive({type:'opened',sessionId:task.id,engine:'antigravity',state:{},capabilities:{models:true,thinking:true,images:true}});
+ ws.receive({type:'history',sessionId:task.id,entries:[]});
+ const model={provider:'antigravity',id:'gemini-fixture'};
+ ws.receive({type:'models',sessionId:task.id,models:[model],current:model,thinkingLevel:'medium',thinkingLevels:['medium','extra']});
+ expect(document.querySelector('#agent-menu-btn')?.textContent).toContain('gemini-fixtu');
+ expect(document.querySelector('#agent-thinking-row')?.classList.contains('hidden')).toBe(false);
+ expect(document.querySelector('#sp-chat-actions')?.classList.contains('hidden')).toBe(true);
 });

@@ -336,16 +336,16 @@ const forkControls=initForkControls({durable:()=>Boolean(workspaceState?.capabil
 const takeoverControls=initTakeoverControls({context:()=>currentTask(),request:value=>workspaceApi(value),refresh:()=>loadWorkspace(),changed:()=>{refreshComposer();renderHeader();},complete:id=>{clearPreviews();announceCacheClear('cache');if(id===activeId)connect();},toast:message=>toast(message)});
 const takeoverBusy=()=>Boolean(activeId&&(clearingContextId===activeId||takeoverControls.busy(activeId)||forkControls.busy(activeId)));
 function canTakeover(){const task=currentTask();return takeoverAvailable&&opened&&task?.workspaceKind==='project'&&!task.archived&&['pi','codex'].includes(task.engine||'pi')&&!streaming&&!compacting&&!takeoverBusy()&&!pendingDelivery;}
-const engineName=(value=engine)=>({pi:"Pi",codex:"Codex",claude:"Claude Code",cursor:"Cursor",grok:"Grok Build"})[value] || value;
+const engineName=(value=engine)=>({pi:"Pi",codex:"Codex",claude:"Claude Code",cursor:"Cursor",grok:"Grok Build",antigravity:"Antigravity"})[value] || value;
 const supports=(name)=>name==='steer'&&engine==='codex'&&mishuControls?.isSelected()?false:capabilities ? capabilities[name]===true : engine==="pi";
 const engineDirectory = createEngineDirectory({
-  ids: ['pi','codex','claude','cursor','grok'],
+  ids: ['pi','codex','claude','cursor','grok','antigravity'],
   onChange(rows, metadata) {
     const reloadCatalog = rows.some(row => row.id===$('#task-engine').value && row.available && row.modelCatalog &&
       !engineAvailability.some(old => old.id===row.id && old.available && old.modelCatalog));
     engineAvailability = rows;
     if (metadata !== undefined) {
-      chatEngines = Array.isArray(metadata?.chatEngines) ? metadata.chatEngines.filter(id=>['pi','codex'].includes(id)) : ['pi'];
+      chatEngines = Array.isArray(metadata?.chatEngines) ? metadata.chatEngines.filter(id=>['pi','codex','antigravity'].includes(id)) : ['pi'];
       contextResetEngines = Array.isArray(metadata?.contextResetEngines) ? metadata.contextResetEngines.filter(id=>['pi','codex'].includes(id)) : ['pi'];
       takeoverAvailable = metadata?.takeover === true;
       clearChatContextAvailable = metadata?.clearChatContext === true;
@@ -622,7 +622,7 @@ function stageAgentSetting(key,value){
   if(activeId&&key==='engine'&&value!==(currentTask()?.engine||engine)&&[...agentDraft.changes].some(field=>field!=='engine')){toast('Agent 交接需单独确认，请先保存或取消其他设置');return;}
   agentDraft.changes.add(key);
   agentDraft[key]=value;
-  if(key==='kind'&&value==='chat'&&!['pi','codex'].includes(agentDraft.engine))stageAgentSetting('engine','pi');
+  if(key==='kind'&&value==='chat'&&!chatEngines.includes(agentDraft.engine))stageAgentSetting('engine','pi');
   if(key==='engine'){
     agentDraft.catalog=null;agentDraft.model=null;agentDraft.thinking=null;agentDraft.speed='standard';
     if(activeId&&value===currentTask()?.engine){agentDraft.catalog=models;agentDraft.model=models?.current;agentDraft.thinking=models?.thinkingLevel;agentDraft.speed=models?.speed?.mode;}
@@ -1323,7 +1323,7 @@ function openSessionMenu(session, anchor) {
   rename.type = 'button';
   rename.addEventListener('click', async () => { closeMenu(); await renameSession(session); });
   const taskEngine=workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi';
-  rename.disabled=session.id===activeId ? !supports('rename') : ['cursor','grok'].includes(taskEngine);if(rename.disabled)rename.title='此 Agent 不支持在 Web 重命名原生会话';
+  rename.disabled=session.id===activeId ? !supports('rename') : ['cursor','grok','antigravity'].includes(taskEngine);if(rename.disabled)rename.title='此 Agent 不支持在 Web 重命名原生会话';
   const archived=workspaceState?.conversations.find(c=>c.id===session.id)?.archived || workspaceState?.legacyArchived?.includes(session.id);
   const del = el('button', 'popitem', workspaceState ? (archived ? '恢复对话' : '归档') : '删除');
   del.type = 'button';
@@ -1428,7 +1428,7 @@ $('#strip-kind').addEventListener('click', (event) => {
 });
 
 async function renameSession(session) {
-  if(session.id===activeId ? !supports('rename') : ['cursor','grok'].includes(workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi')){toast('此 Agent 不支持在 Web 重命名');return;}
+  if(session.id===activeId ? !supports('rename') : ['cursor','grok','antigravity'].includes(workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi')){toast('此 Agent 不支持在 Web 重命名');return;}
   const user=currentUser;
   const name = await askModal({ title: '重命名对话', input: session.name || session.preview || '', okLabel: '保存' });
   if (name === null || name === '') return;
@@ -2111,7 +2111,7 @@ function handleFrame(frame, ws) {
       renderHeader();
       renderSessionList();
       historyReady=false;catalogRequest=null;
-      if(draftModel && ['pi','codex','claude','cursor','grok'].includes(engine)){const chosen=draftModel;draftModel=null;chooseModel(chosen.provider,chosen.id);}
+      if(draftModel && ['pi','codex','claude','cursor','grok','antigravity'].includes(engine)){const chosen=draftModel;draftModel=null;chooseModel(chosen.provider,chosen.id);}
       if(!supports('models'))thinkingToApply=null;
       afterOpened();
       if(engine==='codex'&&supports('commands'))goalControls.opened(activeId);else goalControls.reset();
@@ -2933,7 +2933,7 @@ function renderSlash() {
       if(activeId===targetId&&skillReloadScope===targetScope)skillReloadScope=null;
     }catch(e){toast(e.message);reload.disabled=false;}});ui.slash.appendChild(reload);
   }
-  if(items.length===0){const note=el('div','skills-help');note.textContent=commandState==='loading'?'正在读取 Agent 命令…':commandError||(!['pi','codex','claude','cursor','grok'].includes(engine)?'此 Agent 暂不提供斜杠菜单。':commandState==='ready'?'没有匹配的命令；Skill 可按名称搜索。':'连接就绪后读取命令。');ui.slash.appendChild(note);return;}
+  if(items.length===0){const note=el('div','skills-help');note.textContent=commandState==='loading'?'正在读取 Agent 命令…':commandError||(!['pi','codex','claude','cursor','grok','antigravity'].includes(engine)?'此 Agent 暂不提供斜杠菜单。':commandState==='ready'?'没有匹配的命令；Skill 可按名称搜索。':'连接就绪后读取命令。');ui.slash.appendChild(note);return;}
   if(commandState==='loading'||commandError){const note=el('div','skills-help');note.textContent=commandError||'正在读取 Agent 命令…';ui.slash.appendChild(note);}
 
   slashIndex = Math.min(slashIndex, items.length - 1);
@@ -4181,7 +4181,7 @@ function clockTime(value) { const date=new Date(value);return Number.isNaN(date.
 // 最近一轮 needs the Host's start-of-turn snapshot (Pi and Codex Work tasks).
 function turnScopeState(task=currentTask()) {
   if(!task || task.workspaceKind==='chat')return {available:false,reason:'聊天没有项目改动'};
-  if(['claude','cursor','grok'].includes(task.engine))return {available:false,reason:engineName(task.engine)+' 暂不支持最近一轮'};
+  if(['claude','cursor','grok','antigravity'].includes(task.engine))return {available:false,reason:engineName(task.engine)+' 暂不支持最近一轮'};
   if(!task.turnSnapshot)return {available:false,reason:'发送消息后开始记录最近一轮'};
   if(!task.turnSnapshot.tree)return {available:false,reason:'最近一轮快照不可用'};
   return {available:true,reason:''};

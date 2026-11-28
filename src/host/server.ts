@@ -9,7 +9,7 @@ import {TaskPreparation,type PreparationBudgets} from './task-preparation.js';
 import {createCompletionSpeech} from './completion-speech.js';
 import type {PersonalRecoveryCollection} from './personal-recovery-collection.js';
 import {withBackupRequestIdentity} from './backup-request-identity.js';
-import {BackupCoordinator,BackupError,LEGACY_BACKUP_SCOPE,type RecoveryPublication} from './backup.js';
+import {BackupCoordinator,BackupError,DEFERRED_BACKUP_ENGINES,LEGACY_BACKUP_SCOPE,type RecoveryPublication} from './backup.js';
 import type {AccountRecoveryCoordinator} from './account-recovery.js';
 import type {RestoreCoordinator} from './restore.js';
 import type {BackupRepository} from './backup-repository.js';
@@ -45,6 +45,7 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
   decodeClientFrame,
   CHAT_ENGINES,
+  CONTEXT_RESET_ENGINES,
   parseAgentEngine,
   encodeFrame,
   MAX_FRAME_BYTES,
@@ -188,7 +189,7 @@ interface UserSlot {
 
 async function backupStatuses(slot:UserSlot){
  if(!slot.workspaces)return [];
- return Promise.all((await slot.workspaces.list()).conversations.map(task=>slot.backup?slot.backup.status(slot.user??LEGACY_BACKUP_SCOPE,task.id,task.engine??'pi'):Promise.resolve({taskId:task.id,engine:task.engine??'pi',state:'unprotected',coverage:['claude','cursor','grok'].includes(task.engine??'pi')?'excluded':'unavailable',checkpointId:null,captureAt:null,ageMs:null,stale:false,reason:['claude','cursor','grok'].includes(task.engine??'pi')?'Deferred engine outside this release':'Native writer coverage is not verified'})));
+ return Promise.all((await slot.workspaces.list()).conversations.map(task=>slot.backup?slot.backup.status(slot.user??LEGACY_BACKUP_SCOPE,task.id,task.engine??'pi'):Promise.resolve({taskId:task.id,engine:task.engine??'pi',state:'unprotected',coverage:DEFERRED_BACKUP_ENGINES.includes(task.engine??'pi')?'excluded':'unavailable',checkpointId:null,captureAt:null,ageMs:null,stale:false,reason:DEFERRED_BACKUP_ENGINES.includes(task.engine??'pi')?'Deferred engine outside this release':'Native writer coverage is not verified'})));
 }
 
 export interface HostAddress {
@@ -363,7 +364,7 @@ export class HostServer {
       const repositoryFor=(target:UserSlot)=>this.options.backup?.repositoryForActor?this.options.backup.repositoryForActor(actor,target.user??LEGACY_BACKUP_SCOPE):this.options.backup?.repository;
       const status=async(target:UserSlot)=>{
         const saved=await repositoryStatus(()=>repositoryFor(target),target.user??LEGACY_BACKUP_SCOPE,this.options.backup?.activationUnavailable);
-        return {schemaVersion:1,personal:this.options.backup?.personal===true,...(actor===administrator&&this.options.backup?.gitea?{gitea:await this.options.backup.gitea.status()}:{}),...(actor===administrator&&this.options.backup?.collection?{collectionRestores:await this.options.backup.collection.status(actor)}:{}),scope:target.user??LEGACY_BACKUP_SCOPE,canManage:actor===administrator,managedScopes:actor===administrator?[...new Set([dataScope,...this.options.backup?.scopes??[]])]:[],tasks:await backupStatuses(target),...(actor===administrator?{retention:await retentionStatus(()=>repositoryFor(target),target.user??LEGACY_BACKUP_SCOPE)}:{}),accountRestores:actor&&this.options.backup?.accountRecovery?await this.options.backup.accountRecovery.status(actor,target.user??LEGACY_BACKUP_SCOPE):[],restores:actor&&this.options.backup?.restore?await this.options.backup.restore.status(actor,target.user??LEGACY_BACKUP_SCOPE):[],...(saved?{repository:saved}:{}),...(this.options.backup?.configureRepositoryForActor?{repositoryConfiguration:'service-managed'}:{}),excludedEngines:['claude','cursor','grok']};
+        return {schemaVersion:1,personal:this.options.backup?.personal===true,...(actor===administrator&&this.options.backup?.gitea?{gitea:await this.options.backup.gitea.status()}:{}),...(actor===administrator&&this.options.backup?.collection?{collectionRestores:await this.options.backup.collection.status(actor)}:{}),scope:target.user??LEGACY_BACKUP_SCOPE,canManage:actor===administrator,managedScopes:actor===administrator?[...new Set([dataScope,...this.options.backup?.scopes??[]])]:[],tasks:await backupStatuses(target),...(actor===administrator?{retention:await retentionStatus(()=>repositoryFor(target),target.user??LEGACY_BACKUP_SCOPE)}:{}),accountRestores:actor&&this.options.backup?.accountRecovery?await this.options.backup.accountRecovery.status(actor,target.user??LEGACY_BACKUP_SCOPE):[],restores:actor&&this.options.backup?.restore?await this.options.backup.restore.status(actor,target.user??LEGACY_BACKUP_SCOPE):[],...(saved?{repository:saved}:{}),...(this.options.backup?.configureRepositoryForActor?{repositoryConfiguration:'service-managed'}:{}),excludedEngines:DEFERRED_BACKUP_ENGINES};
 
       };
       const scheduleFor=(target:UserSlot)=>this.options.backup?.scheduleForActor?scopedSchedule(()=>this.options.backup!.scheduleForActor!(actor,target.user??LEGACY_BACKUP_SCOPE)):this.options.backup?.schedule;
@@ -650,7 +651,7 @@ export class HostServer {
     if(req.url === '/api/runtime' && req.method === 'GET') {
       json(res,200,this.options.runtimeStatus?.() ?? {mode:'normal'});return;
     }
-    const engineRoute = /^\/api\/engines\/(pi|codex|claude|cursor|grok)(\/retry)?$/.exec(req.url ?? '');
+    const engineRoute = /^\/api\/engines\/(pi|codex|claude|cursor|grok|antigravity)(\/retry)?$/.exec(req.url ?? '');
     if (req.url === '/api/engines' || req.url === '/api/engines/directory' || engineRoute) {
       if (req.method !== 'GET') { json(res, 405, { error: 'Method not allowed' }); return; }
       res.setHeader('cache-control', 'no-store');
@@ -736,7 +737,7 @@ export class HostServer {
         const id=input.id;
         if(typeof id!=='string'||!id||id.length>200||typeof input.expectedNativeId!=='string'||!input.expectedNativeId||input.expectedNativeId.length>200||typeof input.operationId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.operationId))throw new Error('Invalid context reset request');
         const task=await ws.lookup(id);
-        if(!task||task.workspaceKind!=='chat'||!CHAT_ENGINES.includes(task.engine??'pi')||task.archived||task.creationState!=='ready'||task.workspaceRemoved||task.cleanupStarted||task.fork&&task.fork.status!=='completed')throw new Error('Only an active Pi or Codex Chat can clear context');
+        if(!task||task.workspaceKind!=='chat'||!CONTEXT_RESET_ENGINES.includes(task.engine??'pi')||task.archived||task.creationState!=='ready'||task.workspaceRemoved||task.cleanupStarted||task.fork&&task.fork.status!=='completed')throw new Error('Only an active Pi or Codex Chat can clear context');
         if(slot.lifecycleLocks.has(id))throw new Error('Task lifecycle operation in progress');
         if(task.contextReset?.id===input.operationId){json(res,200,task);return;}
         if((task.nativeBinding?.id??id)!==input.expectedNativeId)throw new Error('Context changed; refresh before clearing');
@@ -822,7 +823,7 @@ export class HostServer {
         const engine=parseAgentEngine(input.engine);
         const existing=target ? await ws.lookup(target) : undefined;
         if(existing && (existing.engine ?? "pi")!==engine)throw new Error("Task Agent is fixed at creation");
-        if(!existing && input.action==='conversation' && input.workspaceKind==='chat' && !CHAT_ENGINES.includes(engine))throw new Error('Chat is available with Pi or Codex; choose Work for this Agent');
+        if(!existing && input.action==='conversation' && input.workspaceKind==='chat' && !CHAT_ENGINES.includes(engine))throw new Error('Choose a Chat-capable Agent or use Work');
         const available=slot.factory.engineAvailability?await slot.factory.engineAvailability(engine):(await slot.factory.engines?.() ?? PI_ONLY_ENGINES).find(item=>item.id===engine);
         if(!existing && !available?.available)throw new Error(available?.reason ?? "Agent unavailable");
       }

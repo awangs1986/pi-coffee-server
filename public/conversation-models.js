@@ -1,6 +1,6 @@
 // Last-confirmed display metadata only. Never a native setting or model catalog.
 const PREFIX='pi-coffee.conversation-models.v1:';
-const ENGINES=new Set(['pi','codex','claude','cursor','grok']);
+const ENGINES=new Set(['pi','codex','claude','cursor','grok','antigravity']);
 const TTL=30*24*60*60*1000, MAX_ENTRIES=1000, MAX_BYTES=256*1024;
 const encoder=new TextEncoder();
 const text=(value,max=256)=>typeof value==='string'&&value.length>0&&value.length<=max&&!/[\x00-\x1f]/.test(value);
