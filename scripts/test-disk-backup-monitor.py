@@ -17,6 +17,24 @@ spec.loader.exec_module(monitor)
 
 
 class MonitorTest(unittest.TestCase):
+    def test_admits_only_the_beijing_five_am_start_minute(self):
+        for utc in ("2026-11-27T21:00:00Z", "2026-11-27T21:00:59Z"):
+            self.assertTrue(monitor.within_backup_window(datetime.fromisoformat(utc)))
+        for utc in ("2026-11-27T20:59:59Z", "2026-11-27T21:01:00Z", "2026-11-27T21:15:00Z"):
+            self.assertFalse(monitor.within_backup_window(datetime.fromisoformat(utc)))
+
+    def test_service_condition_skip_preserves_previous_receipts(self):
+        with tempfile.TemporaryDirectory() as scratch, patch.object(monitor, "STATE", Path(scratch)), patch.object(monitor, "log"):
+            with patch.dict(os.environ, INVOCATION_ID="a" * 32, SERVICE_RESULT="success", EXIT_STATUS="0"):
+                monitor.invocation("backup-start", "files")
+                monitor.invocation("backup-end", "files")
+            original = monitor.read_receipt("files")
+            with patch.dict(os.environ, INVOCATION_ID="b" * 32, SERVICE_RESULT="exec-condition", EXIT_STATUS=""):
+                monitor.invocation("backup-end", "files")
+                monitor.invocation("backup-end", "gitea")
+            self.assertEqual(monitor.read_receipt("files"), original)
+            self.assertEqual(monitor.read_receipt("gitea"), {})
+
     def test_shared_monitor_detects_gitea_missing_and_success_independently(self):
         with tempfile.TemporaryDirectory() as scratch:
             state = Path(scratch)
@@ -27,11 +45,11 @@ class MonitorTest(unittest.TestCase):
             os.utime(timer_file, (before, before))
             service = {
                 "LoadState": "loaded", "FragmentPath": str(timer_file), "ActiveState": "inactive",
-                "SubState": "dead", "Result": "success", "NRestarts": "0",
+                "SubState": "dead", "Result": "success", "NRestarts": "0", "Restart": "no",
             }
             timer = {
                 "ActiveState": "active", "UnitFileState": "enabled", "NextElapseUSecRealtime": "tomorrow",
-                "TimersCalendar": "OnCalendar=*-*-* 05:00:00 Asia/Shanghai",
+                "TimersCalendar": "OnCalendar=*-*-* 05:00:00 Asia/Shanghai", "Persistent": "no",
             }
             start = now.replace(hour=5, minute=0)
             finish = start + timedelta(minutes=1)
@@ -82,6 +100,15 @@ class MonitorTest(unittest.TestCase):
                 self.assertEqual(observe()["verified_snapshot"], "b" * 12)
                 write_receipt("gitea-receipt.json", "exit-code")
                 self.assertEqual(observe()["status"], "last_attempt_failed")
+                timer["Persistent"] = "yes"
+                monitor.check()
+                summary = json.loads((state / "status.json").read_text())
+                self.assertEqual(summary["status"], "schedule_changed")
+                self.assertEqual(summary["gitea"]["status"], "schedule_changed")
+                timer["Persistent"] = "no"
+                service["Restart"] = "on-failure"
+                monitor.check()
+                self.assertEqual(json.loads((state / "status.json").read_text())["gitea"]["status"], "schedule_changed")
 
     def test_receipts_use_independent_files_and_pair_same_invocation(self):
         with tempfile.TemporaryDirectory() as scratch, patch.object(monitor, "STATE", Path(scratch)), patch.object(monitor, "log"):

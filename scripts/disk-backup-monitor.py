@@ -34,6 +34,11 @@ def at(value):
     return datetime.fromisoformat(value)
 
 
+def within_backup_window(now):
+    local = now.astimezone(SHANGHAI)
+    return (local.hour, local.minute) == (5, 0)
+
+
 def initialize():
     os.umask(0o077)
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -92,6 +97,8 @@ def invocation(command, target):
         else:
             paired = latest.get("id") == identifier and bool(latest.get("started_at"))
             result = os.environ.get("SERVICE_RESULT", "unknown")[:48]
+            if result == "exec-condition" and not paired:
+                return
             if result == "success" and not paired:
                 result = "missing-start-receipt"
             entry.update(
@@ -210,7 +217,7 @@ def check():
 def scheduled_status(now, summary, target):
     unit, tag, _ = TARGETS[target]
     try:
-        service = unit_properties(unit, ("LoadState", "FragmentPath", "ActiveState", "SubState", "Result", "NRestarts"))
+        service = unit_properties(unit, ("LoadState", "FragmentPath", "ActiveState", "SubState", "Result", "NRestarts", "Restart"))
         if target == "gitea" and service["LoadState"] == "not-found":
             return "not_configured"
         if service["LoadState"] != "loaded" or not TIMER_FILE.is_file():
@@ -224,7 +231,7 @@ def scheduled_status(now, summary, target):
             created = max(created, source.stat().st_mtime)
         due, first = daily_due(now, datetime.fromtimestamp(created, timezone.utc))
         summary.update(daily_due=due.isoformat() if due else None, first_due=first.isoformat())
-        timer = unit_properties(TIMER_UNIT, ("ActiveState", "UnitFileState", "TimersCalendar", "NextElapseUSecRealtime"))
+        timer = unit_properties(TIMER_UNIT, ("ActiveState", "UnitFileState", "TimersCalendar", "NextElapseUSecRealtime", "Persistent"))
         summary.update(timer=timer["ActiveState"], next_trigger=timer["NextElapseUSecRealtime"],
                        service=service["SubState"], result=service["Result"], restarts=service["NRestarts"])
         if latest := receipt.get("latest"):
@@ -232,7 +239,8 @@ def scheduled_status(now, summary, target):
             summary["last_attempt_result"] = latest.get("result")
         if timer["ActiveState"] != "active" or timer["UnitFileState"] != "enabled":
             return "timer_inactive"
-        if "OnCalendar=*-*-* 05:00:00 Asia/Shanghai" not in timer["TimersCalendar"]:
+        if (timer["Persistent"] != "no" or service["Restart"] != "no"
+                or "OnCalendar=*-*-* 05:00:00 Asia/Shanghai" not in timer["TimersCalendar"]):
             return "schedule_changed"
         config = settings()
         summary["disk_present"] = backup_disk_available(config)
@@ -252,6 +260,8 @@ def scheduled_status(now, summary, target):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["backup-window"]:
+        raise SystemExit(0 if within_backup_window(stamp()) else 1)
     if len(sys.argv) == 2 and sys.argv[1] == "check":
         initialize()
         check()
@@ -262,4 +272,4 @@ if __name__ == "__main__":
         initialize()
         invocation(sys.argv[1], target)
     else:
-        raise SystemExit("Use check, backup-start [files|gitea], or backup-end [files|gitea]")
+        raise SystemExit("Use check, backup-window, backup-start [files|gitea], or backup-end [files|gitea]")
