@@ -1,9 +1,13 @@
-const states = ['healthy', 'running', 'retrying', 'waiting', 'warning', 'stale', 'unavailable'] as const;
+const states = ['healthy', 'running', 'retrying', 'waiting', 'warning', 'stale', 'unavailable', 'not_configured'] as const;
 export type DiskBackupState = typeof states[number];
 
-export interface DiskBackupStatus {
+export interface BackupObservation {
   state: DiskBackupState;
   lastBackupAt: string | null;
+}
+
+export interface DiskBackupStatus extends BackupObservation {
+  gitea?: BackupObservation;
 }
 
 export function backupTimestamp(value: unknown): string | null {
@@ -12,9 +16,16 @@ export function backupTimestamp(value: unknown): string | null {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 
-export function publicDiskBackupStatus(value: unknown): DiskBackupStatus | undefined {
+function publicObservation(value: unknown): BackupObservation | undefined {
   if (!value || typeof value !== 'object') return;
   const backup = value as Partial<DiskBackupStatus>;
   const state = states.find(candidate => candidate === backup.state);
   if (state) return {state, lastBackupAt: backupTimestamp(backup.lastBackupAt)};
+}
+
+export function publicDiskBackupStatus(value: unknown): DiskBackupStatus | undefined {
+  const observation = publicObservation(value);
+  if (!observation) return;
+  const gitea = publicObservation((value as Partial<DiskBackupStatus>).gitea);
+  return {...observation, ...(gitea ? {gitea} : {})};
 }

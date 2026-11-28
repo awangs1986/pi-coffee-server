@@ -75,6 +75,21 @@ it('forwards fresh disk-backup health and the last completed date only to the au
     };
     expect(await read(owner)).toEqual({state:'healthy',lastBackupAt:'2025-11-21T22:10:52.000Z'});
     expect(await read(visitor)).toBeUndefined();
+    const withGitea = (status: string, at = new Date().toISOString()) =>
+      writeFile(join(root, 'status.json'), JSON.stringify({at, status:'verified', gitea:{status, verified_snapshot:'private-gitea-snapshot', token:'private-token'}}));
+    await withGitea('not_configured');
+    expect(await read(owner)).toEqual({state:'healthy',lastBackupAt:'2025-11-21T22:10:52.000Z',gitea:{state:'not_configured',lastBackupAt:null}});
+    await withGitea('verified');
+    expect((await read(owner)).gitea).toEqual({state:'unavailable',lastBackupAt:null});
+    await writeFile(join(root,'gitea-receipt.json'), JSON.stringify({
+      last_success:{result:'success',exit_status:'0',finished_at:'2025-11-23T05:02:00+08:00'},
+    }), {mode:0o600});
+    expect((await read(owner)).gitea).toEqual({state:'healthy',lastBackupAt:'2025-11-22T21:02:00.000Z'});
+    expect(await read(visitor)).toBeUndefined();
+    await withGitea('daily_backup_missing');
+    expect(await read(owner)).toEqual({state:'healthy',lastBackupAt:'2025-11-21T22:10:52.000Z',gitea:{state:'warning',lastBackupAt:'2025-11-22T21:02:00.000Z'}});
+    await withGitea('verified', new Date(Date.now()-60*60_000).toISOString());
+    expect((await read(owner)).gitea.state).toBe('stale');
     await writeStatus(new Date(Date.now()-60*60_000).toISOString());
     expect(await read(owner)).toEqual({state:'stale',lastBackupAt:'2025-11-21T22:10:52.000Z'});
     await writeStatus(new Date().toISOString(),'daily_backup_missing');

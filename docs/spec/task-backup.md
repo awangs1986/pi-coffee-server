@@ -57,7 +57,18 @@ PB-2.1 追加用户已确认的决定：纳入 Gitea；一把管理员应急密�
 
 拥有者登录后打开左上角 PI Coffee 菜单，版本号下方显示本机文件级磁盘备份的状态和最后成功结束时间。时间固定用北京时间。新一轮运行、重试或异常时，上一轮的成功时间仍可见。首次备份前显示暂无成功记录。监控超过 35 分钟未更新时显示监控超时。
 
-该菜单通过已登录的 `GET /api/release` 获取摘要。Host 读取独立监控程序的 `status.json` 和 `receipt.json`，默认目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/pi-coffee/disk-backup-monitor`，可通过 `PI_COFFEE_DISK_BACKUP_MONITOR_DIR` 指定绝对路径。Web 只转发状态和日期，磁盘路径、快照 ID、日志与凭证留在 Host。菜单显示的覆盖范围是本机文件级增量备份。
+该菜单通过已登录的 `GET /api/release` 获取摘要。Host 读取独立监控程序的 `status.json` 和 `receipt.json`，默认目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/pi-coffee/disk-backup-monitor`，可通过 `PI_COFFEE_DISK_BACKUP_MONITOR_DIR` 指定绝对路径。Web 只转发状态和日期，磁盘路径、快照 ID、日志与凭证留在 Host。监控程序同时发布 Gitea 的独立状态，菜单分别显示两项。Gitea 的执行回执保存在
+`gitea-receipt.json`。监控使用独立标签 `gitea-router` 核对当天 05:00（北京时间）
+之后的执行回执和实际快照。成功的本机文件备份不能使 Gitea 显示成功。采集服务
+`pi-coffee-gitea-backup.service` 尚未接入时显示未配置，接入后的缺失、失败、
+重试和超时均单独记录。
+
+监控源码位于 `scripts/disk-backup-monitor.py`。部署时在脚本旁保留私有
+`monitor-config.json`，其字段是 `restic`、`repository`、`mount`、`disk_uuid`。
+Gitea 采集服务由现有 05:00 调度调用，在服务开始和结束分别执行
+`monitor.py backup-start gitea` 和 `monitor.py backup-end gitea`。两个步骤使用
+同一个 systemd invocation，结束步骤读取该服务的退出结果。监控每 15 分钟只读核查，
+采集与服务重启由各自的任务负责。
 
 ### 恢复
 

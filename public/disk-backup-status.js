@@ -6,6 +6,7 @@ const captions = {
   warning: '异常',
   stale: '监控超时',
   unavailable: '暂不可用',
+  not_configured: '未配置',
 };
 
 const beijingTime = new Intl.DateTimeFormat('sv-SE', {
@@ -15,7 +16,7 @@ const beijingTime = new Intl.DateTimeFormat('sv-SE', {
   hourCycle: 'h23',
 });
 
-export function appendDiskBackupStatus(container, status) {
+function appendStatus(container, status, prefix = '') {
   if (!status || !Object.hasOwn(captions, status.state)) return;
 
   const checked = typeof status.lastBackupAt === 'string' ? Date.parse(status.lastBackupAt) : NaN;
@@ -24,9 +25,14 @@ export function appendDiskBackupStatus(container, status) {
   const section = document.createElement('div');
   section.className = 'brand-backup-status';
   const health = document.createElement('div');
-  health.textContent = '备份状态 · ' + captions[status.state];
+  health.textContent = prefix + '备份状态 · ' + captions[status.state];
   const lastBackup = document.createElement('div');
-  lastBackup.textContent = '最后备份 · ' + date;
+  lastBackup.textContent = prefix + '最后备份 · ' + date;
   section.append(health, lastBackup);
   container.append(section);
+}
+
+export function appendDiskBackupStatus(container, status) {
+  appendStatus(container, status);
+  appendStatus(container, status?.gitea, 'Gitea ');
 }

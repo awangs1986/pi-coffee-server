@@ -1,12 +1,13 @@
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {isAbsolute, join} from 'node:path';
-import {backupTimestamp, type DiskBackupState, type DiskBackupStatus} from '../shared/disk-backup-status.js';
+import {backupTimestamp, type BackupObservation, type DiskBackupState, type DiskBackupStatus} from '../shared/disk-backup-status.js';
 
 const MAX_BYTES = 4096;
 const MAX_AGE = 35 * 60_000;
 const statusMap = new Map<string, DiskBackupState>([
   ['verified', 'healthy'],
+  ['not_configured', 'not_configured'],
   ['running', 'running'],
   ['retry_scheduled', 'retrying'],
   ['waiting_for_first_run', 'waiting'],
@@ -41,17 +42,11 @@ async function readMonitorFile(directory: string, name: string) {
   }
 }
 
-export async function readDiskBackupStatus(directory: string): Promise<DiskBackupStatus> {
-  if (!isAbsolute(directory)) return {state:'unavailable', lastBackupAt:null};
-  const [observation, receipt] = await Promise.all([
-    readMonitorFile(directory, 'status.json'),
-    readMonitorFile(directory, 'receipt.json'),
-  ]);
-  const now = Date.now();
-  const observedAt = backupTimestamp(observation?.at);
+function summarizeBackup(observation: any, receipt: any, now: number, observed: unknown): BackupObservation {
+  const observedAt = backupTimestamp(observed);
   const age = observedAt ? now - Date.parse(observedAt) : null;
   let state: DiskBackupState = 'unavailable';
-  if (age !== null && age >= 0 && typeof observation.status === 'string') {
+  if (age !== null && age >= 0 && typeof observation?.status === 'string') {
     state = age > MAX_AGE ? 'stale' : statusMap.get(observation.status) ?? 'unavailable';
   }
 
@@ -60,4 +55,17 @@ export async function readDiskBackupStatus(directory: string): Promise<DiskBacku
   const lastBackupAt = finishedAt && Date.parse(finishedAt) <= now ? finishedAt : null;
   if (state === 'healthy' && !lastBackupAt) state = 'unavailable';
   return {state, lastBackupAt};
+}
+
+export async function readDiskBackupStatus(directory: string): Promise<DiskBackupStatus> {
+  if (!isAbsolute(directory)) return {state:'unavailable', lastBackupAt:null};
+  const [observation, receipt, giteaReceipt] = await Promise.all([
+    readMonitorFile(directory, 'status.json'),
+    readMonitorFile(directory, 'receipt.json'),
+    readMonitorFile(directory, 'gitea-receipt.json'),
+  ]);
+  const now = Date.now();
+  const files = summarizeBackup(observation, receipt, now, observation?.at);
+  if (typeof observation?.gitea?.status !== 'string') return files;
+  return {...files, gitea: summarizeBackup(observation.gitea, giteaReceipt, now, observation.at)};
 }
