@@ -1,10 +1,10 @@
 import {expect,it} from 'vitest';
-import {HOST_ENVIRONMENT_INSTRUCTION as instruction,hostSessionInstructions} from '../src/host/session-instructions.js';
+import {HOST_ENVIRONMENT_INSTRUCTION as instruction,FILE_DELIVERY_INSTRUCTION,hostSessionInstructions} from '../src/host/session-instructions.js';
 import {withHostEnvironment,withoutSystemContext} from '../src/host/pi-environment-extension.js';
 
-it('keeps one environment sentence with optional runner guidance',()=>{
- expect(hostSessionInstructions()).toBe(instruction);
- expect(hostSessionInstructions(hostSessionInstructions('Runner guidance.'))).toBe(instruction+'\nRunner guidance.');
+it('keeps one copy of the environment and delivery instructions with optional runner guidance',()=>{
+ expect(hostSessionInstructions()).toBe(instruction+'\n'+FILE_DELIVERY_INSTRUCTION);
+ expect(hostSessionInstructions(hostSessionInstructions('Runner guidance.'))).toBe(instruction+'\n'+FILE_DELIVERY_INSTRUCTION+'\nRunner guidance.');
 });
 
 it.each([

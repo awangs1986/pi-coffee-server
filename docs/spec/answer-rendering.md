@@ -80,6 +80,15 @@ A relative path, an allowed absolute path and a URL-escaped spelling of the
 same authorized file resolve to one reference. Preserve existing external
 link behavior and task-authorized legacy links.
 
+Work environment guidance asks the Agent to save deliverables in the task
+workspace or `../artifacts/` before linking them. Chat retains its existing
+prompt policy. The shared live/history renderer keeps an authored path outside
+the task inert and labels it as unpublished. This applies to absolute paths,
+escaped paths, traversal outside task roots and sandbox-style local references.
+A verified file published to the answer retains its separate download action.
+The native image path format can be presented for download or preview, subject
+to the existing Host proof of native home and task binding.
+
 A path printed by an Agent grants no access. A deliverable prepared in a
 server temporary directory must first be materialized under an authorized
 task root, normally `../artifacts/`. Deny paths outside the task, private
@@ -130,7 +139,7 @@ response or the presence of a DOM node alone does not establish delivery.
 | --- | --- |
 | Live to history | In Compact and Detailed, deliver a file without naming it in the text. Switch away and back, reload, reconnect and open older history through both v2 and compatibility views. The correct answer still offers the same bytes. Include more than 40 visible answers and, separately, more than 40 recorded file-bearing answers across a Host restart. |
 | Legacy and long answers | Reopen a retained v1.07 journal entry and an older answer with only an explicit link. Test 8,192 and 8,193 UTF-8 bytes and a reference crossing a text-page boundary. Each authorized reference stays actionable with bounded rendering. Missing historical evidence creates no invented delivery. |
-| Path and scope | Use spaces, Chinese characters, literal percent signs, equivalent escaped and allowed absolute paths. Duplicate references produce one file action group. Another task/account, temporary paths and escaping symlinks remain inaccessible. A delayed result from the previous selection cannot alter the new view. |
+| Path and scope | Use spaces, Chinese characters, literal percent signs, equivalent escaped and allowed absolute paths. Duplicate references produce one file action group. Another task/account, temporary paths and escaping symlinks remain inaccessible. A temporary reference in the answer has no active download or preview, while a separately published copy under the same answer remains actionable. A delayed result from the previous selection cannot alter the new view. |
 | Recovery | Fail the first delivery lookup with 503, then restore it. Expire an image grant and renew it with the same token. The controls recover in place and the image decodes without a page reload. Exercise manual Retry, confirmed removal/replacement and logout as separate outcomes. |
 | Format and safety | Open a real SVG file, its ordinary file link, a fenced SVG example, Markdown containing a relative image, and an isolated HTML preview. Verify the expected presentation, original download bytes and that active markup cannot run in the parent page. An above-preview-limit binary still downloads. |
 | Idle and streaming | From an idle open task, one scheduled workspace refresh must settle without more refreshes caused by its own read events. A genuine session change still reaches the sidebar. Append 20 text deltas with older answers visible and check that earlier file controls retain their nodes and no document-wide file rebinding occurs. |

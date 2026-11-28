@@ -4,7 +4,7 @@ const watched = new WeakMap();
 export function bindWorkspaceArtifactLinks(root, endpoint, {recover,context=()=>null}={}) {
   const nodes=root.matches?.('[data-workspace-path]') ? [root,...root.querySelectorAll('[data-workspace-path]')] : root.querySelectorAll('[data-workspace-path]');
   for (const node of nodes) {
-    if(node.dataset.deliveryUnavailable==='true')continue;
+    if(node.dataset.deliveryUnavailable==='true'||node.dataset.fileUnpublished==='true')continue;
     const path=node.getAttribute('data-workspace-path');
     const preview=!node.hasAttribute('data-workspace-download') && (node.tagName==='IMG' || node.tagName==='A' && node.querySelector('img[data-workspace-path]'));
     const url=endpoint(preview?'preview':'workspace-download',path,node.dataset.deliveryVersion);
@@ -17,7 +17,7 @@ export function bindWorkspaceArtifactLinks(root, endpoint, {recover,context=()=>
         let retries=0,pending=false;
         async function retry() {
           const scope=owner.scope;
-          const current=()=>node.isConnected && context()===scope && owner.scope===scope;
+          const current=()=>node.isConnected && node.dataset.fileUnpublished!=='true' && context()===scope && owner.scope===scope;
           if(!recover || pending || !current())return;
           pending=true;
           try {
@@ -40,7 +40,7 @@ export function bindWorkspaceArtifactLinks(root, endpoint, {recover,context=()=>
           button.type='button';button.className='msg-tool';button.textContent='重试';
           button.onclick=()=>{retries=1;void retry();};status.append(button);
         }
-        node.addEventListener('load',()=>{node.hidden=false;retries=0;if(status)status.hidden=true;});
+        node.addEventListener('load',()=>{if(node.dataset.fileUnpublished==='true')return;node.hidden=false;retries=0;if(status)status.hidden=true;});
         node.addEventListener('error',()=>{
           node.hidden=true;
           if(status){status.textContent='图片无法显示：文件不可用、访问授权失效或连接中断。';status.hidden=false;}

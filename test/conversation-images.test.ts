@@ -2,6 +2,7 @@
 import {expect,it,vi} from 'vitest';
 import {bindWorkspaceArtifactLinks} from '../public/workspace-artifacts.js';
 import {assistantNode,renderMarkdown,userBubble} from '../public/render.js';
+import {canonicalTaskPath} from '../public/task-file-reference.js';
 import {createAnswerDeliveries} from '../public/answer-deliveries.js';
 import {ConversationSyncView} from '../public/conversation-sync-view.js';
 
@@ -160,4 +161,38 @@ it('shows a saved user image attachment once, including when its native image by
  const input={text:'图片',files:[{name:'shot.png',path:'../attachments/shot.png'}]};
  expect(userBubble(input).querySelector('img')?.dataset.workspacePath).toBe('../attachments/shot.png');
  expect(userBubble({...input,images:[{mimeType:'image/png',data:'AA=='}]}).querySelectorAll('img')).toHaveLength(1);
+});
+
+it('keeps temporary paths inert in an old answer and offers its published file instead',async()=>{
+ const root=document.createElement('div');
+ const cwd='/tmp/fixture/task/workspace';
+ const filename='WAR3-ALGORITHM-HANDOFF.md';
+ const published='../artifacts/'+filename;
+ const transient='/tmp/war3-handoff-sample/'+filename;
+ const response=assistantNode({id:'recovered',text:[
+  '[提取的交接报告]('+transient+')',
+  '[已发布的图](/tmp/fixture/task/artifacts/map.png)',
+  '[任务外路径](../../other/report.zip)',
+  '[沙盒路径](sandbox:/mnt/data/report.zip)',
+  '[编码后的临时路径](%2Ftmp%2Fexample.zip)',
+  '![未发布的截图](/tmp/war3-handoff-sample/screenshot.png)',
+  '[Codex 原生图片](/home/fixture/.codex/generated_images/native-id/exec-synthetic.png)',
+ ].join('\n')});
+ root.append(response);document.body.append(root);
+ const endpoint=vi.fn((path:string,version?:string,action='workspace-download')=>'/'+action+'?'+new URLSearchParams({path,...(version?{version}:{})}));
+ const controller=createAnswerDeliveries({root,context:()=> 'task',canonical:path=>canonicalTaskPath(path,cwd),endpoint,
+  load:async()=>[{key:'native-message:recovered',files:[{path:published,version:'fixture-version',available:true}]}],
+  bindReferences:row=>bindWorkspaceArtifactLinks(row,(action,path)=>controller.referenceUrl(row,action,path))});
+ controller.refresh();
+ await vi.waitFor(()=>expect(response.querySelector('.answer-deliveries a')?.getAttribute('href')).toContain('fixture-version'));
+ expect(response.querySelector('a[data-workspace-path="'+transient+'"]')?.hasAttribute('href')).toBe(false);
+ expect(response.querySelector('a[data-workspace-path="../../other/report.zip"]')?.hasAttribute('href')).toBe(false);
+ expect(response.querySelector('a[data-workspace-path="/mnt/data/report.zip"]')?.hasAttribute('href')).toBe(false);
+ expect(response.querySelector('a[data-workspace-path="/tmp/example.zip"]')?.hasAttribute('href')).toBe(false);
+ expect(response.querySelector('img[data-workspace-path$="/screenshot.png"]')?.hasAttribute('src')).toBe(false);
+ expect(response.textContent).toContain('文件未保存到任务产物');
+ expect(response.querySelector('a[data-workspace-path$="/map.png"]')?.getAttribute('href')).toContain('workspace-download');
+ expect(response.querySelector('a[data-workspace-path$="/exec-synthetic.png"]')?.getAttribute('href')).toContain('workspace-download');
+ expect(endpoint.mock.calls.map(([path])=>path)).not.toContain(transient);
+ root.remove();
 });
