@@ -1,12 +1,12 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,open,lstat,realpath,readFile,rename} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {BackupCoordinator,BackupError,LEGACY_BACKUP_SCOPE} from './backup.js';
+import {BackupCoordinator,BackupError,DEFERRED_BACKUP_ENGINES,LEGACY_BACKUP_SCOPE} from './backup.js';
 import {BackupRepository,type RepositoryJob,type BackupSelection} from './backup-repository.js';
 import {GiteaBackupJob} from './gitea-backup.js';
 import {SERVICE_BACKUP_SCOPES} from './backup.js';
 import {normalizeUsername} from '../shared/identity.js';
-import type {AgentEngine} from '../shared/protocol.js';
+import {isAgentEngine,type AgentEngine} from '../shared/protocol.js';
 import {acquireFileLease,type FileLease} from './linux-file-lease.js';
 
 export interface BackupInventoryTask {taskId:string;engine:AgentEngine;archived?:boolean;}
@@ -19,7 +19,6 @@ interface Alert {id:string;scope:string;kind:'job-failed'|'point-stale'|'unprote
 interface Journal {schema:1;lastCheckedAt?:string;runs:ScheduledRun[];alerts:Alert[];}
 const validScope=(v:string)=>v===LEGACY_BACKUP_SCOPE||normalizeUsername(v)===v;
 const taskId=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
-const engines=new Set(['pi','codex','claude','cursor','grok']);
 
 /** Independent scheduled-job seam. Inventories are Host-owned publications, not
  * discovered native directories or a list of whichever points happen to exist. */
@@ -44,15 +43,15 @@ export class BackupJobRunner {
  /** Trusted Host/CLI publication. Ordinary Browser callers cannot supply this. */
  async updateInventory(scope:string,tasks:BackupInventoryTask[]):Promise<void>{
   await this.initialize();const policy=await this.policy();
-  if(!policy?.scopes.includes(scope)||!Array.isArray(tasks)||tasks.length>100000||new Set(tasks.map(t=>t.taskId)).size!==tasks.length||tasks.some(t=>!taskId.test(t.taskId)||!engines.has(t.engine)))throw new BackupError('invalid_inventory','Backup inventory is outside the configured scope');
+  if(!policy?.scopes.includes(scope)||!Array.isArray(tasks)||tasks.length>100000||new Set(tasks.map(t=>t.taskId)).size!==tasks.length||tasks.some(t=>!taskId.test(t.taskId)||!isAgentEngine(t.engine)))throw new BackupError('invalid_inventory','Backup inventory is outside the configured scope');
   await atomic(join(this.root,'inventory'),inventoryName(scope),{schema:1,scope,observedAt:this.time(),source:'publication',available:true,tasks:tasks.map(({taskId,engine,archived})=>({taskId,engine,...(archived===undefined?{}:{archived})}))});
  }
  async status(scope:string){
   await this.initialize();const policy=await this.policy();if(!validScope(scope))throw new BackupError('invalid_scope','Backup schedule scope unavailable');
-  if(policy&&!policy.scopes.includes(scope))return {schemaVersion:1,configured:false,lastCheckedAt:null,workerState:'not-observed',schedule:null,coverage:{state:'unknown',inventoryAvailable:false,repositoryAvailable:false,unprotected:[],stale:[],excluded:[],points:[]},runs:[],alerts:[],excludedEngines:['claude','cursor','grok']};
+  if(policy&&!policy.scopes.includes(scope))return {schemaVersion:1,configured:false,lastCheckedAt:null,workerState:'not-observed',schedule:null,coverage:{state:'unknown',inventoryAvailable:false,repositoryAvailable:false,unprotected:[],stale:[],excluded:[],points:[]},runs:[],alerts:[],excludedEngines:DEFERRED_BACKUP_ENGINES};
   const journal=await this.journal();const coverage=await this.coverage(scope);
   return {schemaVersion:1,configured:Boolean(policy),lastCheckedAt:journal.lastCheckedAt??null,workerState:!journal.lastCheckedAt?'not-observed':this.now()-Date.parse(journal.lastCheckedAt)>120000?'overdue':'recent',schedule:policy?{revision:policy.revision,timeZone:policy.timeZone,hour:policy.hour,minute:policy.minute}:null,coverage,
-   runs:journal.runs.filter(run=>!run.scopes||run.scopes.includes(scope)).slice().reverse().slice(0,30).map(({id,date,revision,startedAt,finishedAt,state,attempts,scopeStates,retention,gitea})=>({id,date,revision,startedAt,finishedAt,...(gitea?{gitea}:{}),...(retention?{retention}:{}),state:gitea&&gitea.state!=='succeeded'&&(scopeStates?.[scope]??state)==='succeeded'?'partial':scopeStates?.[scope]??state,attempts:attempts.map(({scopeStates:states,selection:_selection,dispatchVersion:_dispatchVersion,...a})=>({...a,state:states?.[scope]??a.state}))})),alerts:journal.alerts.filter(a=>a.scope===scope).map(a=>({...a})),excludedEngines:['claude','cursor','grok']};
+   runs:journal.runs.filter(run=>!run.scopes||run.scopes.includes(scope)).slice().reverse().slice(0,30).map(({id,date,revision,startedAt,finishedAt,state,attempts,scopeStates,retention,gitea})=>({id,date,revision,startedAt,finishedAt,...(gitea?{gitea}:{}),...(retention?{retention}:{}),state:gitea&&gitea.state!=='succeeded'&&(scopeStates?.[scope]??state)==='succeeded'?'partial':scopeStates?.[scope]??state,attempts:attempts.map(({scopeStates:states,selection:_selection,dispatchVersion:_dispatchVersion,...a})=>({...a,state:states?.[scope]??a.state}))})),alerts:journal.alerts.filter(a=>a.scope===scope).map(a=>({...a})),excludedEngines:DEFERRED_BACKUP_ENGINES};
  }
  async tick():Promise<{dispatched:boolean;run?:ScheduledRun}>{
   await this.initialize();return this.locked(async()=>{

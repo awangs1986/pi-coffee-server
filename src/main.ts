@@ -249,6 +249,10 @@ async function run(selectedRole: Role): Promise<void> {
       } : {}),
       ...(process.env.PI_COFFEE_CLAUDE_COMMAND ? {claude:{command:process.env.PI_COFFEE_CLAUDE_COMMAND,env:deniedGitHub}} : {}),
       ...(process.env.PI_COFFEE_GROK_COMMAND ? {grok:{command:process.env.PI_COFFEE_GROK_COMMAND,env:deniedGitHub}} : {}),
+      // The native login can use the OS keyring. Bind it to one routed Coffee scope.
+      ...(process.env.PI_COFFEE_ANTIGRAVITY_COMMAND &&
+        scopeId === (process.env.PI_COFFEE_ANTIGRAVITY_SCOPE ?? LEGACY_BACKUP_SCOPE)
+        ? {antigravity:{command:process.env.PI_COFFEE_ANTIGRAVITY_COMMAND,env:{...deniedGitHub,AGY_CLI_DISABLE_AUTO_UPDATE:'true'}}} : {}),
       ...(process.env.PI_COFFEE_CURSOR_COMMAND ? {cursor:{command:process.env.PI_COFFEE_CURSOR_COMMAND,env:deniedGitHub}} : {}),
     });
     if(ordinary)ordinary.registerScope({scope:scopeId,workspaces,pi:{sessionDir:resolve(nativeSessionDir),agentDir:resolve(scopeAgentDir!)},...(codexCommand?{codex:{home:resolve(codexOptions.codexHome??process.env.CODEX_HOME??join(homedir(),'.codex')),environmentSqliteHome:codexOptions.env.CODEX_SQLITE_HOME??process.env.CODEX_SQLITE_HOME,version:codexVersion,nativeArgs:codexOptions.args}}:{})},factory);

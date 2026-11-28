@@ -2,17 +2,25 @@ import {LiveRunEvidence} from './live-run-evidence.js';
 import {assertNativePrompt,nativeCommandAllowed} from './commands.js';
 import {randomUUID} from 'node:crypto';
 import type {AgentHistory,AgentModels,AgentSession} from '../agent-adapter.js';
-import type {CommandInfo,HistoryEntry,ImageInput,UiResponse} from '../../shared/protocol.js';
+import type {AgentEngine,CommandInfo,HistoryEntry,ImageInput,UiResponse} from '../../shared/protocol.js';
 import type {NativeBinding} from '../workspaces.js';
-import {NativeProcess,type NativeCommand} from './process.js';
+import {NativeProcess,NativeRequestError,type NativeCommand} from './process.js';
 import {NativeQuestions} from './questions.js';
 import {NativeSettingsStore} from './settings.js';
 
-export type AcpEngine='cursor'|'grok';
+export type AcpEngine='cursor'|'grok'|'antigravity';
+export function isAcpEngine(engine:AgentEngine):engine is AcpEngine {
+  return engine==='cursor'||engine==='grok'||engine==='antigravity';
+}
+export const ANTIGRAVITY_LOGIN_REQUIRED='Antigravity login required; run agy acp --login as the Host service user';
+export const antigravityAuthRequired=(error:unknown)=>error instanceof NativeRequestError&&error.rpcCode===-32000&&error.message==='Native request failed: Authentication required';
+export const compatibleAntigravity=(initialized:any)=>initialized?.protocolVersion===1&&initialized.agentCapabilities?.loadSession===true&&
+  initialized.agentCapabilities.sessionCapabilities?.list!=null;
+type AcpSelection={id:string;currentValue:string;options:string[]};
 export const acpArguments=(engine:AcpEngine)=>engine==='grok'?['--no-auto-update','agent','stdio']:['acp'];
 export const initializeAcp=(process:NativeProcess,timeout=30000)=>process.call('initialize',{protocolVersion:1,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'pi-coffee',version:'0.1.0'}},timeout);
 /** Never choose an interactive login method on behalf of a browser user. */
-export function acpAuthentication(engine:AcpEngine,initialized:any,command:NativeCommand):Record<string,unknown>|never {
+export function acpAuthentication(engine:Exclude<AcpEngine,'antigravity'>,initialized:any,command:NativeCommand):Record<string,unknown>|never {
   if(engine==='cursor')return {methodId:'cursor_login'};
   const methods=new Set((initialized.authMethods??[]).map((m:any)=>m.id));
   const methodId=(command.env?.XAI_API_KEY??process.env.XAI_API_KEY)&&methods.has('xai.api_key')?'xai.api_key':methods.has('cached_token')?'cached_token':null;
@@ -38,6 +46,8 @@ export class AcpSession implements AgentSession {
   private model?:string;
   private models:Array<{modelId:string;name?:string}>=[];
   private modelOption?:string;
+  private thought?:AcpSelection;
+  private images=true;
   private commands:CommandInfo[]=[];
   constructor(private engine:AcpEngine,private command:NativeCommand,private cwd:string,private binding:NativeBinding|undefined,private save:(binding:NativeBinding)=>Promise<void>,private settings=new NativeSettingsStore(),private instructions?:string){
     this.tracking=new LiveRunEvidence(engine,()=>this.nativeId);
@@ -47,23 +57,46 @@ export class AcpSession implements AgentSession {
     this.process.onExit=()=>{this.stopped=true;this.streaming=false;this.requests.clear();this.questions.clear();this.emit({type:'run_interrupted'});};
   }
   async start(){
-    const initialized=await initializeAcp(this.process);
+    const initialized=await initializeAcp(this.process).catch(error=>{
+      if(this.engine!=='antigravity')throw error;
+      if(antigravityAuthRequired(error))throw new Error(ANTIGRAVITY_LOGIN_REQUIRED);
+      throw new Error('Antigravity could not initialize its native session');
+    });
     this.configuration(initialized);
     if(initialized.protocolVersion!==1)throw new Error('Unsupported native ACP version');
-    await this.process.call('authenticate',acpAuthentication(this.engine,initialized,this.command));
+    if(this.engine==='antigravity'){
+      if(!compatibleAntigravity(initialized))throw new Error('Antigravity CLI has incompatible ACP session capabilities');
+      this.images=initialized.agentCapabilities.promptCapabilities?.image===true;
+    }else await this.process.call('authenticate',acpAuthentication(this.engine,initialized,this.command));
     let result:any;
     if(this.nativeId){
       if(!initialized.agentCapabilities?.loadSession)throw new Error('Native ACP cannot resume the bound session');
-      result=await this.process.call('session/load',{sessionId:this.nativeId,cwd:this.cwd,mcpServers:[]});
+      result=await this.setup('session/load',{sessionId:this.nativeId,cwd:this.cwd,mcpServers:[]});
     }else{
       await this.save({state:'starting',writers:'unknown'});
-      result=await this.process.call('session/new',{cwd:this.cwd,mcpServers:[]});
+      result=await this.setup('session/new',{cwd:this.cwd,mcpServers:[]});
       if(typeof result.sessionId!=='string'||!result.sessionId||result.sessionId.length>256)throw new Error('Native ACP did not return a valid native session');
       this.nativeId=result.sessionId;await this.save({state:'bound',id:this.nativeId,writers:'unknown'});
     }
-    await this.process.drain();this.configuration(result);this.message=undefined;this.loading=false;
-    const settings=await this.settings.load();if(settings.model)await this.setModel(this.engine,settings.model);
+    await this.process.drain();this.configuration(result);this.message=undefined;
+    const settings=await this.settings.load();
+    if(settings.model&&(this.engine!=='antigravity'||settings.model!==this.model&&this.models.some(m=>m.modelId===settings.model)))await this.setModel(this.engine,settings.model);
+    if(settings.effort&&settings.effort!==this.thought?.currentValue&&this.thought?.options.includes(settings.effort))await this.setThinkingLevel(settings.effort);
+    this.loading=false;
     return this;
+  }
+  private async setup(method:'session/new'|'session/load',params:Record<string,unknown>){
+    try{return await this.process.call(method,params);}
+    catch(error){
+      if(this.engine!=='antigravity')throw error;
+      if(antigravityAuthRequired(error)){
+        // A definite pre-session rejection may be retried after login.
+        if(method==='session/new')await this.save({state:'prepared',writers:'unknown'});
+        throw new Error(ANTIGRAVITY_LOGIN_REQUIRED);
+      }
+      if(method==='session/load')throw new Error('Antigravity could not load the bound native session; its binding was retained');
+      throw new Error('Antigravity could not start a native session');
+    }
   }
   private configuration(value:any){
     const models=value.models??(this.engine==='grok'?value._meta?.modelState:undefined);
@@ -71,6 +104,10 @@ export class AcpSession implements AgentSession {
     if(this.engine==='grok'&&value._meta?.availableCommands)this.commands=value._meta.availableCommands.filter((c:any)=>nativeCommandAllowed(c.name)).map((c:any)=>({name:c.name,description:c.description,invocation:'/'+c.name,source:'extension'}));
     const option=(value.configOptions??[]).find((o:any)=>o.category==='model'||o.id==='model');
     if(option){this.modelOption=option.id;this.model=option.currentValue;this.models=(option.options??[]).flatMap((o:any)=>o.options??[o]).map((o:any)=>({modelId:o.value,name:o.name}));}
+    if(this.engine==='antigravity'&&Array.isArray(value.configOptions)){
+      const thought=value.configOptions.find((o:any)=>o.category==='thought_level'&&o.type==='select'&&typeof o.id==='string'&&typeof o.currentValue==='string');
+      this.thought=thought?{id:thought.id,currentValue:thought.currentValue,options:(thought.options??[]).flatMap((o:any)=>o.options??[o]).map((o:any)=>o.value).filter((id:unknown)=>typeof id==='string')}:undefined;
+    }
   }
   private emit(event:unknown){if(this.loading)return;const e=event as {type?:string;text?:string;status?:string};if(e.type==='message_completed')this.tracking.message(this.trackingRun,'host-live:'+randomUUID(),e.text??'');if(e.type==='run_completed')this.tracking.finish(this.trackingRun,e.status??'unknown');if(e.type==='run_interrupted')this.tracking.lost();for(const listener of this.listeners)listener(event);}
   private answer(id:string|number,result:unknown){this.process.send({id,result});}
@@ -115,6 +152,7 @@ export class AcpSession implements AgentSession {
   async prompt(text:string,images?:ImageInput[]){
     assertNativePrompt(text);
     if(this.engine==='grok'&&images?.length)throw new Error('Grok does not advertise inline image support');
+    if(!this.images&&images?.length)throw new Error('Antigravity does not advertise inline image support');
     if(this.streaming||this.stopped)throw new Error('Native ACP session is unavailable or busy');
     this.streaming=true;this.trackingRun=randomUUID();this.tracking.start(this.trackingRun);this.emit({type:'run_started',runId:this.trackingRun});
     const user:HistoryEntry={kind:'user',id:`${this.engine}:${this.nativeId}:${this.entries.length}`,text,...(images?.length?{imageCount:images.length}:{})};this.entries.push(user);this.emit({type:'sync_entity',entry:user});
@@ -128,9 +166,29 @@ export class AcpSession implements AgentSession {
   // ACP does not prove that all detached writers have stopped. Destructive workspace operations remain guarded.
   async backgroundState(){return {known:false,active:this.streaming?1:0};}
   async abort(){if(this.streaming)this.process.send({method:'session/cancel',params:{sessionId:this.nativeId}});}
-  async getModels():Promise<AgentModels>{return {models:this.models.map(m=>({provider:this.engine,id:m.modelId})),current:this.model?{provider:this.engine,id:this.model}:null,thinkingLevel:'',thinkingLevels:[]};}
-  async setModel(provider:string,id:string){if(this.streaming||provider!==this.engine||!this.models.some(m=>m.modelId===id))throw new Error('Native model is unavailable or session is busy');if(this.modelOption)this.configuration(await this.process.call('session/set_config_option',{sessionId:this.nativeId,configId:this.modelOption,value:id}));else await this.process.call('session/set_model',{sessionId:this.nativeId,modelId:id});await this.settings.save({model:id});this.model=id;}
-  async setThinkingLevel(_level:string){throw new Error('ACP does not expose a verified reasoning control');}
+  async getModels():Promise<AgentModels>{
+    return {models:this.models.map(m=>({provider:this.engine,id:m.modelId})),current:this.model?{provider:this.engine,id:this.model}:null,
+      thinkingLevel:this.thought?.currentValue??'',thinkingLevels:this.thought?.options??[]};
+  }
+  private async setConfig(configId:string,value:string){
+    try{this.configuration(await this.process.call('session/set_config_option',{sessionId:this.nativeId,configId,value}));}
+    catch(error){if(this.engine!=='antigravity')throw error;throw new Error('Antigravity rejected the requested setting');}
+  }
+  async setModel(provider:string,id:string){
+    if(this.streaming||provider!==this.engine||!this.models.some(m=>m.modelId===id))throw new Error('Native model is unavailable or session is busy');
+    if(this.modelOption)await this.setConfig(this.modelOption,id);
+    else if(this.engine==='antigravity')throw new Error('Antigravity does not expose a native model selector');
+    else await this.process.call('session/set_model',{sessionId:this.nativeId,modelId:id});
+    if(this.engine==='antigravity'&&this.model!==id)throw new Error('Antigravity did not confirm the requested model');
+    await this.settings.save(this.engine==='antigravity'?{model:id,effort:this.thought?.currentValue}:{model:id});
+    this.model=id;
+  }
+  async setThinkingLevel(level:string){
+    if(this.streaming||!this.thought?.options.includes(level))throw new Error('Native thinking level is unavailable or session is busy');
+    await this.setConfig(this.thought.id,level);
+    if(this.thought?.currentValue!==level)throw new Error('Antigravity did not confirm the requested thinking level');
+    await this.settings.save({effort:level});
+  }
   async steer(_text:string){throw new Error('ACP does not support native steering');}
   async validateFollowUp(text:string){assertNativePrompt(text);}
   async followUp(_text:string){throw new Error('Follow-up messages must use the Host queue');}

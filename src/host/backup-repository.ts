@@ -9,7 +9,7 @@ import {constants,createReadStream} from 'node:fs';
 import {mkdir,lstat,realpath,open,readFile,readdir,rename,rm,mkdtemp,statfs} from 'node:fs/promises';
 import {join,resolve,dirname,isAbsolute} from 'node:path';
 import {tmpdir} from 'node:os';
-import {BackupCoordinator,BackupError,verifySealedCheckpoint,SERVICE_BACKUP_SCOPES,type CheckpointManifest} from './backup.js';
+import {BackupCoordinator,BackupError,DEFERRED_BACKUP_ENGINES,verifySealedCheckpoint,SERVICE_BACKUP_SCOPES,type CheckpointManifest} from './backup.js';
 
 /** Reviewed upstream artifact, never PATH discovery or an executable supplied by a browser. */
 export const RESTIC_PIN={version:'0.19.1',platform:'linux/amd64',source:'https://github.com/restic/restic/releases/tag/v0.19.1',archiveSha256:'f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c',sha256:'20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639'} as const;
@@ -200,7 +200,7 @@ export class BackupRepository {
   let config:RepositoryConfig|undefined;try{config=await this.config();}catch{/* No key/path details in status. */}
   const jobs=(await this.jobs()).filter(job=>job.selection?.some(item=>item.scope===scope)||job.points.some(point=>point.scope===scope)).map(job=>({...job,selection:job.selection?.filter(item=>item.scope===scope)??[],points:job.points.filter(point=>point.scope===scope)}));
   const points=new Map<string,RepositoryPoint>();for(const job of jobs.filter(j=>j.state==='succeeded'&&!j.retiredAt))for(const point of job.points)if(!points.has(point.taskId)||point.captureAt>points.get(point.taskId)!.captureAt)points.set(point.taskId,point);
-  return {configured:Boolean(config),enabled:config?.enabled??false,offlineCopyExported:config?.exported??false,backend:{name:'restic',version:RESTIC_PIN.version},jobs:jobs.slice(0,20),points:[...points.values()].map(p=>({...p,ageMs:Math.max(0,this.now()-Date.parse(p.captureAt)),stale:this.now()-Date.parse(p.captureAt)>86400000})),excludedEngines:['claude','cursor','grok']};
+  return {configured:Boolean(config),enabled:config?.enabled??false,offlineCopyExported:config?.exported??false,backend:{name:'restic',version:RESTIC_PIN.version},jobs:jobs.slice(0,20),points:[...points.values()].map(p=>({...p,ageMs:Math.max(0,this.now()-Date.parse(p.captureAt)),stale:this.now()-Date.parse(p.captureAt)>86400000})),excludedEngines:DEFERRED_BACKUP_ENGINES};
  }
  async pinRecoveryJob(jobId:string,input:{operationId:string;revision:number;ttlMs?:number;recoveryPackage?:string}):Promise<RecoveryPin>{
   return this.exclusive(async()=>{

@@ -9,7 +9,7 @@ export class LiveRunEvidence {
  private readonly runs=new Map<string,AgentRunEvidence>();
  private readonly pendingFinals=new Map<string,NonNullable<AgentRunEvidence['entries']>>();
  private latest?:string;
- constructor(private engine:'codex'|'claude'|'cursor'|'grok',private nativeId:()=>string|undefined){}
+ constructor(private engine:'codex'|'claude'|'cursor'|'grok'|'antigravity',private nativeId:()=>string|undefined){}
  private capabilities(){return {online:'supported' as const,restartRecovery:'unknown' as const,passiveHistory:this.engine==='codex'||this.engine==='claude'?'supported' as const:'unknown' as const,detachedWriters:'unknown' as const};}
  start(runId:string){
   if(this.runs.has(runId))return;

@@ -1,7 +1,7 @@
 /** Bounded retained-point selection and approval-bound account recovery. */
 export function renderAccountRecoveryControls({data,output,request,signal,current,refresh}){
  const section=document.createElement('section'),title=document.createElement('h3');title.textContent='账号范围找回 · Pi / Codex';section.append(title);
- const notice=document.createElement('p');notice.textContent='历史列表按原始采集时间筛选。账号计划展示各一致性组的检查点向量；缺少或不支持的 Pi / Codex 任务会阻止完成。Claude / Cursor / Grok 延期，不计入账号恢复完成。';section.append(notice);
+ const notice=document.createElement('p');notice.textContent='历史列表按原始采集时间筛选。账号计划展示各一致性组的检查点向量；缺少或不支持的 Pi / Codex 任务会阻止完成。Claude / Cursor / Grok / Antigravity 延期，不计入账号恢复完成。';section.append(notice);
  const from=document.createElement('input'),to=document.createElement('input');from.type=to.type='date';from.setAttribute('aria-label','恢复点采集起始日期');to.setAttribute('aria-label','恢复点采集结束日期');
  const mode=document.createElement('select');mode.setAttribute('aria-label','账号恢复方式');for(const [value,label] of [['missing-only','只找回缺失任务（默认）'],['replace','明确替换现有任务（保留恢复前资料）']]){const item=document.createElement('option');item.value=value;item.textContent=label;mode.append(item);}
  const browse=document.createElement('button'),next=document.createElement('button'),submit=document.createElement('button'),points=document.createElement('div'),selection=document.createElement('p');browse.type=next.type=submit.type='button';browse.textContent='浏览历史恢复点';next.textContent='下一页恢复点';next.disabled=true;submit.textContent=data.personal?'预览恢复此账号':'请求找回所选账号检查点';submit.disabled=true;

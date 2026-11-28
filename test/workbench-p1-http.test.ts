@@ -25,7 +25,7 @@ it('lists the supported engines without a native probe and forwards one readines
   try {
     const catalog = await fetch(base + '/api/engines/directory');
     expect(catalog.status).toBe(200);
-    expect(await catalog.json()).toMatchObject({ engines: expect.arrayContaining([{ id: 'codex', name: 'Codex' }]), chatEngines: ['pi', 'codex'] });
+    expect(await catalog.json()).toMatchObject({ engines: expect.arrayContaining([{ id: 'codex', name: 'Codex' }]), chatEngines: ['pi', 'codex', 'antigravity'] });
     expect(probe).not.toHaveBeenCalled();
     const pending = fetch(base + '/api/engines/grok');
     await vi.waitFor(() => expect(probe).toHaveBeenCalledWith('grok'));

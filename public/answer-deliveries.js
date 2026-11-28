@@ -1,9 +1,27 @@
-import {addFilePreviewActions,inlineFileImage,previewKind} from './task-file-reference.js';
+import {addFilePreviewActions,canResolveTaskReference,inlineFileImage,previewKind} from './task-file-reference.js';
+const UNPUBLISHED = '文件未保存到任务产物';
 const KEY = /^(?:pi-message:[0-9]{1,16}|native-message:[a-zA-Z0-9_.:-]{1,200})$/;
 
 export function setAnswerDeliveryKey(node, answer) {
   const key = answer.sourceMessageKey || (answer.id ? 'native-message:'+answer.id : '');
   if (answer.status !== 'inProgress' && KEY.test(key)) node.dataset.deliveryKey = key;
+}
+
+function markUnpublished(node) {
+  node.dataset.fileUnpublished = 'true';
+  node.removeAttribute(node.tagName === 'IMG' ? 'src' : 'href');
+  node.setAttribute('aria-disabled','true');
+  const status = node.closest('.workspace-image')?.querySelector('.workspace-image-status');
+  if (status) {
+    if (node.tagName === 'IMG') node.hidden = true;
+    if (status.textContent !== UNPUBLISHED) status.textContent = UNPUBLISHED;
+    status.hidden = false;
+  } else if (!node.querySelector(':scope > .file-unpublished-reason')) {
+    const reason = node.ownerDocument.createElement('span');
+    reason.className = 'file-unpublished-reason';
+    reason.textContent = '（'+UNPUBLISHED+'）';
+    node.append(reason);
+  }
 }
 
 // File links keep their download action. Render one inline preview per canonical
@@ -16,7 +34,7 @@ function syncAnswerImages(row,canonical,enabled) {
   const links=row.querySelectorAll('.body a[data-workspace-path],.answer-references a[data-workspace-path],.answer-deliveries a[data-delivery-path]');
   for(const link of links) {
     const path=canonical(link.dataset.deliveryPath || link.dataset.workspacePath);
-    if(embedded.has(path) || link.dataset.deliveryUnavailable==='true' ||
+    if(embedded.has(path) || !canResolveTaskReference(path) || link.dataset.deliveryUnavailable==='true' ||
       (previewKind(path)!=='image' && !link.hasAttribute('data-image-reference')))continue;
     embedded.add(path);
     if(!gallery) {
@@ -55,6 +73,7 @@ export function createAnswerDeliveries({root, context, load, endpoint,canonical=
     const key=node.dataset.deliveryKey;
     if (key && !checked.has(key))return null;
     const normalized=canonical(path);
+    if (!canResolveTaskReference(normalized)) return null;
     const file=records.get(key)?.files.find(item=>item.path===normalized);
     return file?.available===false ? null : endpoint(normalized,file?.version,action);
   }
@@ -70,7 +89,13 @@ export function createAnswerDeliveries({root, context, load, endpoint,canonical=
       const row = records.get(node.dataset.deliveryKey);
       const explicit = new Set();
       for(const link of node.querySelectorAll('.body [data-workspace-path],.body a[data-document-path],.answer-references [data-workspace-path]')){
-        const path=canonical(link.dataset.workspacePath??link.dataset.documentPath);explicit.add(path);
+        const path=canonical(link.dataset.workspacePath??link.dataset.documentPath);
+        if (scope && !canResolveTaskReference(path)) { markUnpublished(link);continue; }
+        if (link.dataset.fileUnpublished) {
+          delete link.dataset.fileUnpublished;
+          link.querySelector(':scope > .file-unpublished-reason')?.remove();
+        }
+        explicit.add(path);
         const file=row?.files.find(f=>f.path===path);
         if(!file)continue;
         if(!file.available){

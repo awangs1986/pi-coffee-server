@@ -1,7 +1,7 @@
 // URL escaping belongs to authored Markdown, never to a platform file reference.
 export function markdownFilePath(destination) {
   if (typeof destination !== 'string' || destination.length > 8192) return null;
-  const authored = destination.split(/[?#]/, 1)[0];
+  const authored = destination.split(/[?#]/, 1)[0].replace(/^sandbox:(?=\/)/i, '');
   let path;
   try { path = decodeURIComponent(authored.replace(/%(?![0-9a-f]{2})/gi, '%25')); }
   catch { return null; }
@@ -24,6 +24,15 @@ export function canonicalTaskPath(path, cwd = '') {
   const parent = cwd.slice(0, cwd.lastIndexOf('/') + 1);
   const sibling = clean.startsWith(parent) && clean.slice(parent.length);
   return sibling && /^(artifacts|attachments|images|research)\//.test(sibling) ? '../' + sibling : clean;
+}
+
+// Input is canonical for the selected task. Native image imports still require
+// the Host to prove the configured native home and conversation binding.
+export function canResolveTaskReference(path) {
+  if (!path) return false;
+  if (path.startsWith('/')) return /\/generated_images\/[a-z\d-]{1,100}\/exec-[a-z\d-]+\.(?:png|jpe?g|webp)$/i.test(path);
+  if (path === '..' || path.startsWith('../')) return /^\.\.\/(?:artifacts|attachments|images|research)\/.+/.test(path);
+  return true;
 }
 
 export function previewKind(path){

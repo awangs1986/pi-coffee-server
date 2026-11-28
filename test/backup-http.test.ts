@@ -18,7 +18,7 @@ it('shows only the authenticated task protection state without starting a native
   };
   expect((await call('alice',undefined,'bad')).status).toBe(401);
   const state=await call('alice');expect(state.status).toBe(200);
-  expect(state.data).toMatchObject({schemaVersion:1,scope:'alice',tasks:[{taskId:'alice-task',engine:'pi',state:'unprotected',coverage:'unavailable',checkpointId:null,captureAt:null,ageMs:null,reason:'Native writer coverage is not verified'}],excludedEngines:['claude','cursor','grok']});
+  expect(state.data).toMatchObject({schemaVersion:1,scope:'alice',tasks:[{taskId:'alice-task',engine:'pi',state:'unprotected',coverage:'unavailable',checkpointId:null,captureAt:null,ageMs:null,reason:'Native writer coverage is not verified'}],excludedEngines:['claude','cursor','grok','antigravity']});
   expect(JSON.stringify(state.data)).not.toContain('bob-task');
   expect((await call('alice',{action:'capture',taskId:'bob-task'})).status).toBe(403);
   expect((await call('alice',{action:'capture',taskId:'../bob-task'})).status).toBe(400);

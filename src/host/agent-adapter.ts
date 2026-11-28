@@ -13,7 +13,7 @@ import type {
 } from "../shared/protocol.js";
 
 export interface EngineAvailability {
-  id: "pi" | "codex" | "claude" | "cursor" | "grok";
+  id: AgentEngine;
   name: string;
   available: boolean;
   reason?: string;
@@ -30,6 +30,7 @@ export const PI_ONLY_ENGINES: EngineAvailability[] = [
   { id: "claude", name: "Claude Code", available: false, reason: "Not configured on this Host" },
   { id: "cursor", name: "Cursor", available: false, reason: "Not configured on this Host" },
   { id: "grok", name: "Grok Build", available: false, reason: "Not configured on this Host" },
+  { id: "antigravity", name: "Antigravity", available: false, reason: "Not configured on this Host" },
 ];
 
 export interface AgentHistory {
@@ -125,7 +126,7 @@ export interface AgentSessionFactory {
  /** Passive exact native run audit; never starts a runtime or replays work. */
  readRunEvidence?(sessionId:string,runId?:string):Promise<AgentRunEvidence>;
   inspectForkSource?(id:string):Promise<{history:AgentHistory;settings:import('./fork.js').ForkSettings;title?:string;binding:string}>;
-  forkModes?(engine:"pi"|"codex"|"claude"|"cursor"|"grok"):import('./fork.js').ForkMode[];
+  forkModes?(engine:AgentEngine):import('./fork.js').ForkMode[];
   forkConversation?(sourceId:string,targetId:string,mode:import('./fork.js').ForkMode,history:AgentHistory,control?:import('./fork.js').ForkPreparationControl):Promise<void>;
   resetNative?(sourceNativeId:string,options:{sessionId:string;cwd:string;workspaceSessionId:string}):Promise<AgentSession>;
   prepareContextReset?(id:string,operation:{id:string;expectedNativeId:string;title:string},settings:AgentModels):Promise<{session:AgentSession;commit():Promise<void>;rollback():Promise<void>}>;

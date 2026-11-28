@@ -15,7 +15,7 @@ The disclaimers below explain data separation and provider-account authorization
 [中文说明](#中文说明) · [免责声明 / Disclaimer](#usage-disclaimer) · [English guide](#english-guide) · [部署配置 / Deployment configuration](#deployment-configuration) · [文档索引 / Documentation](docs/index.md) · [插件仓库 / Plugins](https://github.com/awangs1986/pi-coffee)
 
 PI Coffee Server owns the Browser, Web gateway, Host, optional Relay and native
-Pi / Codex CLI / Claude Code / Cursor / Grok Build adapters. Independently versioned Pi plugins live in
+Pi / Codex CLI / Claude Code / Cursor / Grok Build / Antigravity adapters. Independently versioned Pi plugins live in
 [`pi-coffee/packages`](https://github.com/awangs1986/pi-coffee/tree/main/packages).
 GitHub is the source authority; Gitea mirrors the same commits. See
 [REPOSITORIES.md](REPOSITORIES.md) for ownership and release boundaries.
@@ -45,8 +45,8 @@ Pi 的 Harness、LSP 和交接插件不会注入其他原生引擎。
 
 | 使用场景 | 当前行为 |
 | --- | --- |
-| Chat | 新对话默认使用 Pi Chat；普通 Chat 零系统提示词，有独立目录，可保存附件和资料 |
-| Work | 按 Host 就绪状态选择 Pi、Codex、Claude Code、Cursor 或 Grok Build，以及 Gitea/GitHub 项目与起始分支 |
+| Chat | 新对话默认使用 Pi Chat，也可选择已就绪的 Codex 或 Antigravity。Chat 使用独立目录，PI Coffee 不注入 Work 指令 |
+| Work | 按 Host 就绪状态选择 Pi、Codex、Claude Code、Cursor、Grok Build 或 Antigravity，以及 Gitea/GitHub 项目与起始分支 |
 | 项目目录 | 每个任务独立 clone；同一仓库的两个任务不会共用一个工作目录 |
 | 对话导航 | 独立 URL、项目/自定义分组、新建与删除空分组、搜索、草稿恢复、前进后退和近期历史缓存 |
 | 开发操作 | 文件浏览、Diff、本轮修改摘要、Checkpoint、同步和 PR 操作 |
@@ -60,8 +60,8 @@ Pi 的 Harness、LSP 和交接插件不会注入其他原生引擎。
 
 不是所有 Agent 都有相同能力。界面按照当前 Adapter 的实际能力显示选项；
 缺少 CLI、版本不支持或原生登录未就绪时，应显示原因，而不是偷偷切换 Agent。
-五种适配入口不等于五种引擎都通过真实账号验收；[Cursor/Claude](docs/spec/cursor-claude.md)、
-[Grok](docs/spec/grok-build.md) 和 [MISHU](docs/spec/mishu.md) 各自记录能力和待办边界。
+各 Agent 的真实账号验收状态见 [Cursor/Claude](docs/spec/cursor-claude.md)、
+[Grok](docs/spec/grok-build.md) 和 [Antigravity](docs/spec/antigravity-cli.md)。[MISHU](docs/spec/mishu.md) 记录秘书功能的能力边界。
 
 ### 2. 工作原理
 
@@ -75,11 +75,13 @@ flowchart LR
     Host --> Claude["Claude Code CLI"]
     Host --> Cursor["Cursor ACP"]
     Host --> Grok["Grok Build ACP"]
+    Host --> Agy["Antigravity ACP"]
     Pi --> Models["Configured model providers"]
     Codex --> Models
     Claude --> Models
     Cursor --> Models
     Grok --> Models
+    Agy --> Models
     Host <--> Storage["Task folders + native stores + display index"]
     Host <--> Forge["Gitea / GitHub repositories"]
     Host --> Transfer["Scoped file transfer"]
@@ -89,7 +91,7 @@ flowchart LR
 - **Browser**：负责界面、输入草稿和有容量限制的显示缓存。缓存不负责恢复模型上下文。
 - **Web**：负责 Gitea 登录、路由、授权校验和请求转发；不作为聊天正文的持久化数据库。
 - **Host**：运行在拥有项目目录和原生账号的机器上，管理任务、执行进程、文件、队列和历史索引。
-- **Agent Adapter**：Pi 使用原生 RPC，Codex 使用 `codex app-server`，Claude Code 使用其原生 JSON 流接口，Cursor/Grok 使用本地 stdio ACP。Agent 原生记录是恢复上下文的依据。
+- **Agent Adapter**：Pi 使用原生 RPC，Codex 使用 `codex app-server`，Claude Code 使用其原生 JSON 流接口，Cursor、Grok 和 Antigravity 使用本地 stdio ACP。Agent 原生记录是恢复上下文的依据。
 - **显示同步**：Host 的 SQLite 索引是可重建的历史投影；浏览器通过分页、版本号和变更读取更新界面。
 - **Relay（可选）**：为明确配置的模型 API 或搜索请求提供转发；原生 Codex/Claude 接入不要求经过 Pi 的 Relay。
 
@@ -260,8 +262,8 @@ injected into the other native engines.
 
 | Capability | Current behavior |
 | --- | --- |
-| Chat | Defaults to Pi Chat; ordinary Chat has zero system instructions and its own directory for task data |
-| Work | Select a Host-ready Pi, Codex, Claude Code, Cursor or Grok Build, a Gitea/GitHub repository and a starting branch |
+| Chat | Defaults to Pi Chat. Ready Codex and Antigravity are also available. Chat has its own directory and receives no PI Coffee Work guidance |
+| Work | Select a Host-ready Pi, Codex, Claude Code, Cursor, Grok Build or Antigravity, a Gitea/GitHub repository and a starting branch |
 | Checkouts | One independent clone per task; conversations do not share a writable checkout |
 | Navigation | Canonical conversation URLs, project/custom groups, creation and empty-only group deletion, search, drafts, Back/Forward and bounded recent-history caches |
 | Development | File browsing, Diff, latest-turn edits, Checkpoint, synchronization and PR operations |
@@ -276,8 +278,8 @@ injected into the other native engines.
 Engine capabilities are intentionally not identical. Missing executables,
 unsupported versions and unavailable native authentication produce visible
 reasons, not an automatic switch to another engine. Five adapters do not prove
-real-account acceptance for all five engines. See [Cursor/Claude](docs/spec/cursor-claude.md),
-[Grok](docs/spec/grok-build.md) and [MISHU](docs/spec/mishu.md) for verified limits and planned work.
+real-account acceptance for every engine. See [Cursor/Claude](docs/spec/cursor-claude.md),
+[Grok](docs/spec/grok-build.md), [Antigravity](docs/spec/antigravity-cli.md) and [MISHU](docs/spec/mishu.md) for verified limits and planned work.
 
 ### 2. Architecture and conversation lifecycle
 
@@ -286,7 +288,7 @@ The architecture diagram above shows the main data flow:
 - **Browser** owns presentation, drafts and disposable bounded caches.
 - **Web** owns login, authenticated routing and forwarding, not durable transcript storage.
 - **Host** owns tasks, native processes, files, queues, scoped accounts and the derived display index.
-- **Agent adapters** use native Pi RPC, Codex's `app-server` and Claude Code's JSON stream interface, and local stdio ACP for Cursor/Grok. Native transcripts remain authoritative for resuming model context.
+- **Agent adapters** use native Pi RPC, Codex's `app-server` and Claude Code's JSON stream interface, and local stdio ACP for Cursor, Grok and Antigravity. Native transcripts remain authoritative for resuming model context.
 - **Display synchronization** uses a rebuildable SQLite index, bounded pages, revisions and changes. Browser caches are not native session recovery files.
 - **Optional Relay** forwards explicitly configured model-API/search traffic. Native Codex/Claude integration does not require Pi's Relay.
 
@@ -469,6 +471,8 @@ PI_COFFEE_TRANSFER_PORT=53317
 # PI_COFFEE_CLAUDE_COMMAND=/home/coffee/.local/bin/claude
 # PI_COFFEE_CURSOR_COMMAND=/home/coffee/.local/bin/agent
 # PI_COFFEE_GROK_COMMAND=/home/coffee/.local/bin/grok
+# PI_COFFEE_ANTIGRAVITY_COMMAND=/home/coffee/.local/bin/agy
+# PI_COFFEE_ANTIGRAVITY_SCOPE=gitea-42
 
 # Only this authenticated scope may manage machine-wide Skills.
 # 仅此身份可管理机器级 Skills；其他身份使用允许的项目作用域。

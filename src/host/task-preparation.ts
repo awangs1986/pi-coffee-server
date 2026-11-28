@@ -104,7 +104,7 @@ export class TaskPreparation {
    const prior=this.records.get(input.operationId);
    if(prior){if(input.sourceId)input.engine=prior.input.engine;if(JSON.stringify(prior.input)!==JSON.stringify(input))throw Error('Preparation identity belongs to another request');prior.task=await this.options.workspaces.lookup(prior.targetTaskId);return this.view(prior);}
    if(!['create-chat','create-work','native-fork','handoff-fork'].includes(input.kind))throw Error('Unsupported preparation kind');
-   if(input.kind==='create-chat'&&!CHAT_ENGINES.includes(input.engine!))throw Error('Chat is available with Pi or Codex');
+   if(input.kind==='create-chat'&&!CHAT_ENGINES.includes(input.engine!))throw Error('Choose a Chat-capable Agent or use Work');
    if(input.kind==='create-work'&&!(await this.options.workspaces.list()).projects.some(p=>p.id===input.projectId))throw Error('Unknown project');
    if(input.kind.endsWith('fork')){
     const source=input.sourceId?await this.options.workspaces.lookup(input.sourceId):undefined;

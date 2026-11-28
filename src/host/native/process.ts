@@ -10,6 +10,11 @@ export function nativeEnvironment(overrides: Record<string,string> = {}): NodeJS
   Object.assign(env, overrides);
   return env;
 }
+export class NativeRequestError extends Error {
+  constructor(readonly rpcCode: unknown, message: string) {
+    super("Native request failed: "+message.replace(/\b(?:sk|xai)-[\w-]+|\bAIza[\w-]{30,}/g,"[redacted]").slice(0,300));
+  }
+}
 /** One task-owned native child. No shell, credential inspection or browser lifetime ownership. */
 export class NativeProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -30,7 +35,7 @@ export class NativeProcess {
         const waiting=this.pending.get(message.id);
         if(waiting && !message.method) {
           this.pending.delete(message.id);clearTimeout(waiting.timer);
-          message.error ? waiting.reject(new Error("Native request failed: "+String(message.error.message??"unknown error").replace(/\b(?:sk|xai)-[\w-]+/g,"[redacted]").slice(0,300))) : waiting.resolve(message.result);
+          message.error ? waiting.reject(new NativeRequestError(message.error.code,String(message.error.message??"unknown error"))) : waiting.resolve(message.result);
         } else this.messages=this.messages.then(()=>this.onMessage?.(message)).catch(()=>this.fail(new Error("Native event could not be processed")));
       } catch { this.fail(new Error("Invalid native protocol response")); }
     });

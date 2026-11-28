@@ -304,13 +304,44 @@ function closeMishuPanels(){mishuMemory?.close();mishuEvidence?.close();mishuUsa
 // Never infer acceptance from matching history text or resend automatically.
 const promptOutbox=new Map();
 function abandonPromptDelivery(reason="连接已切换"){
-  for(const item of promptOutbox.values())if(item.user===currentUser&&!item.uncertain){item.uncertain=true;item.reason=reason;}
+  for(const item of promptOutbox.values())if(item.user===currentUser&&!item.uncertain){item.uncertain=true;item.reason=reason;item.checkReceipt=true;}
   pendingDelivery=null;
+}
+function confirmPromptDelivery(id) {
+  const item=promptOutbox.get(id);
+  if(item?.optimistic)delete item.optimistic.pendingRequestId;
+  item?.card?.remove();
+  promptOutbox.delete(id);
+  if(pendingDelivery===id)pendingDelivery=null;
+}
+function verifyUncertainPrompt(id,item) {
+  if(!item.checkReceipt||!item.user||!opened||item.recoveryGeneration!==activeRecoveryGeneration)return false;
+  const epoch=connectionEpoch,binding=activeBindingEpoch;
+  if(item.receiptEpoch===epoch)return item.receiptPending;
+  item.receiptEpoch=epoch;item.receiptPending=true;
+  const current=()=>connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
+    activeRecoveryGeneration===item.recoveryGeneration&&activeBindingEpoch===binding&&promptOutbox.get(id)===item;
+  void (async()=>{
+    try {
+      let receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      if(current()&&(!receipt||['accepted','delivering'].includes(receipt.state))){
+        // The original socket may close while Host is still committing acceptance.
+        await new Promise(resolve=>setTimeout(resolve,400));
+        if(current())receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      }
+      if(current()&&['running','settled'].includes(receipt?.state))confirmPromptDelivery(id);
+    }catch { /* Keep the recovery copy when its receipt is unavailable. */ }
+    finally{
+      if(item.receiptEpoch===epoch)item.receiptPending=false;
+      if(current())renderUncertainPrompts();
+    }
+  })();
+  return true;
 }
 function renderUncertainPrompts(){
   for(const [id,item] of promptOutbox){
     if(item.user!==currentUser||item.task!==activeId||!item.uncertain)continue;
-    if(item.card?.isConnected)continue;
+    if(verifyUncertainPrompt(id,item)||item.card?.isConnected)continue;
     const recovery=pushNote('请求交付状态尚不确定，不会自动重发。请核查历史后再决定是否重试。',true);recovery.cacheOmit=true;
     const card=recovery.node;
     item.card=card;
@@ -336,16 +367,16 @@ const forkControls=initForkControls({durable:()=>Boolean(workspaceState?.capabil
 const takeoverControls=initTakeoverControls({context:()=>currentTask(),request:value=>workspaceApi(value),refresh:()=>loadWorkspace(),changed:()=>{refreshComposer();renderHeader();},complete:id=>{clearPreviews();announceCacheClear('cache');if(id===activeId)connect();},toast:message=>toast(message)});
 const takeoverBusy=()=>Boolean(activeId&&(clearingContextId===activeId||takeoverControls.busy(activeId)||forkControls.busy(activeId)));
 function canTakeover(){const task=currentTask();return takeoverAvailable&&opened&&task?.workspaceKind==='project'&&!task.archived&&['pi','codex'].includes(task.engine||'pi')&&!streaming&&!compacting&&!takeoverBusy()&&!pendingDelivery;}
-const engineName=(value=engine)=>({pi:"Pi",codex:"Codex",claude:"Claude Code",cursor:"Cursor",grok:"Grok Build"})[value] || value;
+const engineName=(value=engine)=>({pi:"Pi",codex:"Codex",claude:"Claude Code",cursor:"Cursor",grok:"Grok Build",antigravity:"Antigravity"})[value] || value;
 const supports=(name)=>name==='steer'&&engine==='codex'&&mishuControls?.isSelected()?false:capabilities ? capabilities[name]===true : engine==="pi";
 const engineDirectory = createEngineDirectory({
-  ids: ['pi','codex','claude','cursor','grok'],
+  ids: ['pi','codex','claude','cursor','grok','antigravity'],
   onChange(rows, metadata) {
     const reloadCatalog = rows.some(row => row.id===$('#task-engine').value && row.available && row.modelCatalog &&
       !engineAvailability.some(old => old.id===row.id && old.available && old.modelCatalog));
     engineAvailability = rows;
     if (metadata !== undefined) {
-      chatEngines = Array.isArray(metadata?.chatEngines) ? metadata.chatEngines.filter(id=>['pi','codex'].includes(id)) : ['pi'];
+      chatEngines = Array.isArray(metadata?.chatEngines) ? metadata.chatEngines.filter(id=>['pi','codex','antigravity'].includes(id)) : ['pi'];
       contextResetEngines = Array.isArray(metadata?.contextResetEngines) ? metadata.contextResetEngines.filter(id=>['pi','codex'].includes(id)) : ['pi'];
       takeoverAvailable = metadata?.takeover === true;
       clearChatContextAvailable = metadata?.clearChatContext === true;
@@ -622,7 +653,7 @@ function stageAgentSetting(key,value){
   if(activeId&&key==='engine'&&value!==(currentTask()?.engine||engine)&&[...agentDraft.changes].some(field=>field!=='engine')){toast('Agent 交接需单独确认，请先保存或取消其他设置');return;}
   agentDraft.changes.add(key);
   agentDraft[key]=value;
-  if(key==='kind'&&value==='chat'&&!['pi','codex'].includes(agentDraft.engine))stageAgentSetting('engine','pi');
+  if(key==='kind'&&value==='chat'&&!chatEngines.includes(agentDraft.engine))stageAgentSetting('engine','pi');
   if(key==='engine'){
     agentDraft.catalog=null;agentDraft.model=null;agentDraft.thinking=null;agentDraft.speed='standard';
     if(activeId&&value===currentTask()?.engine){agentDraft.catalog=models;agentDraft.model=models?.current;agentDraft.thinking=models?.thinkingLevel;agentDraft.speed=models?.speed?.mode;}
@@ -1323,7 +1354,7 @@ function openSessionMenu(session, anchor) {
   rename.type = 'button';
   rename.addEventListener('click', async () => { closeMenu(); await renameSession(session); });
   const taskEngine=workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi';
-  rename.disabled=session.id===activeId ? !supports('rename') : ['cursor','grok'].includes(taskEngine);if(rename.disabled)rename.title='此 Agent 不支持在 Web 重命名原生会话';
+  rename.disabled=session.id===activeId ? !supports('rename') : ['cursor','grok','antigravity'].includes(taskEngine);if(rename.disabled)rename.title='此 Agent 不支持在 Web 重命名原生会话';
   const archived=workspaceState?.conversations.find(c=>c.id===session.id)?.archived || workspaceState?.legacyArchived?.includes(session.id);
   const del = el('button', 'popitem', workspaceState ? (archived ? '恢复对话' : '归档') : '删除');
   del.type = 'button';
@@ -1428,7 +1459,7 @@ $('#strip-kind').addEventListener('click', (event) => {
 });
 
 async function renameSession(session) {
-  if(session.id===activeId ? !supports('rename') : ['cursor','grok'].includes(workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi')){toast('此 Agent 不支持在 Web 重命名');return;}
+  if(session.id===activeId ? !supports('rename') : ['cursor','grok','antigravity'].includes(workspaceState?.conversations.find(c=>c.id===session.id)?.engine || 'pi')){toast('此 Agent 不支持在 Web 重命名');return;}
   const user=currentUser;
   const name = await askModal({ title: '重命名对话', input: session.name || session.preview || '', okLabel: '保存' });
   if (name === null || name === '') return;
@@ -2111,7 +2142,7 @@ function handleFrame(frame, ws) {
       renderHeader();
       renderSessionList();
       historyReady=false;catalogRequest=null;
-      if(draftModel && ['pi','codex','claude','cursor','grok'].includes(engine)){const chosen=draftModel;draftModel=null;chooseModel(chosen.provider,chosen.id);}
+      if(draftModel && ['pi','codex','claude','cursor','grok','antigravity'].includes(engine)){const chosen=draftModel;draftModel=null;chooseModel(chosen.provider,chosen.id);}
       if(!supports('models'))thinkingToApply=null;
       afterOpened();
       if(engine==='codex'&&supports('commands'))goalControls.opened(activeId);else goalControls.reset();
@@ -2218,7 +2249,7 @@ function handleFrame(frame, ws) {
       if(frame.operation==='set_display_mode'&&frame.requestId===displayRequest){clearTimeout(displayTimer);displayRequest=null;return;}
       // Acceptance is known even if the connection drops before the turn ends.
       if(frame.operation==='prompt')admittedPrompt=frame.requestId;
-      if(['prompt','steer','follow_up'].includes(frame.operation)){const accepted=promptOutbox.get(frame.requestId);if(accepted?.optimistic)delete accepted.optimistic.pendingRequestId;accepted?.card?.remove();promptOutbox.delete(frame.requestId);if(frame.requestId===pendingDelivery)pendingDelivery=null;}
+      if(['prompt','steer','follow_up'].includes(frame.operation))confirmPromptDelivery(frame.requestId);
       if(frame.operation==='ui_response'){confirmUiAnswer(frame.requestId);return;}
       if(frame.operation==='rename_session' && pendingRenames.has(frame.requestId)){
         const renamed=pendingRenames.get(frame.requestId);pendingRenames.delete(frame.requestId);
@@ -2244,8 +2275,11 @@ function handleFrame(frame, ws) {
     case 'resync_required':
       pushNote('正在运行的这一段输出有部分未能补放；已完成的消息以上方历史为准。');
       return;
-    case 'event':
+    case 'event': {
       if(frame.sessionId!==activeId)return;
+      const submitted=promptOutbox.get(frame.requestId);
+      if(submitted&&submitted.task===activeId&&submitted.user===currentUser&&submitted.recoveryGeneration===activeRecoveryGeneration&&
+        ['agent_start','run_started'].includes(frame.event?.type))confirmPromptDelivery(frame.requestId);
       if(frame.displayMode&&frame.displayMode!==displayMode&&isProcessEvent(frame.event)){
         return;
       }
@@ -2258,6 +2292,7 @@ function handleFrame(frame, ws) {
       handleEvent(frame.event || {},{replayed:Number.isSafeInteger(frame.cursor)&&frame.cursor<=openedEventCursor});
       maybeReadCompletion();scheduleRecentThread();
       return;
+    }
     case 'error':
       if(goalControls.receive(frame))return;
       if(agentSaveBusy&&frame.requestId&&[modelPending,thinkingPending,contextPending,speedPending?.id].includes(frame.requestId))agentSaveFailure=frame.message;
@@ -2933,7 +2968,7 @@ function renderSlash() {
       if(activeId===targetId&&skillReloadScope===targetScope)skillReloadScope=null;
     }catch(e){toast(e.message);reload.disabled=false;}});ui.slash.appendChild(reload);
   }
-  if(items.length===0){const note=el('div','skills-help');note.textContent=commandState==='loading'?'正在读取 Agent 命令…':commandError||(!['pi','codex','claude','cursor','grok'].includes(engine)?'此 Agent 暂不提供斜杠菜单。':commandState==='ready'?'没有匹配的命令；Skill 可按名称搜索。':'连接就绪后读取命令。');ui.slash.appendChild(note);return;}
+  if(items.length===0){const note=el('div','skills-help');note.textContent=commandState==='loading'?'正在读取 Agent 命令…':commandError||(!['pi','codex','claude','cursor','grok','antigravity'].includes(engine)?'此 Agent 暂不提供斜杠菜单。':commandState==='ready'?'没有匹配的命令；Skill 可按名称搜索。':'连接就绪后读取命令。');ui.slash.appendChild(note);return;}
   if(commandState==='loading'||commandError){const note=el('div','skills-help');note.textContent=commandError||'正在读取 Agent 命令…';ui.slash.appendChild(note);}
 
   slashIndex = Math.min(slashIndex, items.length - 1);
@@ -3472,13 +3507,13 @@ function submitPrompt(text, images) {
   const wireText = files.length
     ? text + '\n\n[已上传到工作目录的文件]\n' + files.map((f) => `- ${f.path} (${formatBytes(f.size)})`).join('\n')
     : text;
-  const frame = { v: 1, type: 'prompt', requestId: requestId('web'), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
+  const frame = { v: 1, type: 'prompt', requestId: 'web-'+randomId(), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
   if (images && images.length && supports("images")) frame.images = images;
   if (mode !== 'prompt') frame.mode = mode;
   const bytes=new TextEncoder().encode(JSON.stringify(frame)).byteLength;
   if(bytes>1024*1024){toast('消息或图片超出发送上限，请缩小图片或拆分内容；内容仍保留在输入框',6000);return false;}
   if(promptOutbox.size>=20 || [...promptOutbox.values()].reduce((sum,item)=>sum+item.bytes,bytes)>8*1024*1024){toast('请先核查并处理未确认消息，内容仍保留在输入框',6000);return false;}
-  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false});
+  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false,recoveryGeneration:activeRecoveryGeneration});
   if (mode !== 'prompt') queuedRequests.add(frame.requestId);
   if (mode === 'prompt') {
     if(!conversationDisplay.indexed){const optimistic=pushUser(text, images, undefined, files);optimistic.pendingRequestId=frame.requestId;promptOutbox.get(frame.requestId).optimistic=optimistic;}
@@ -3490,7 +3525,7 @@ function submitPrompt(text, images) {
   setTimeout(()=>{
     const item=promptOutbox.get(frame.requestId);
     if(!item||item.uncertain)return;
-    item.uncertain=true;item.reason='20 秒内未收到发送确认';
+    item.uncertain=true;item.reason='20 秒内未收到发送确认';item.checkReceipt=true;
     if(item.user===currentUser&&item.task===activeId)renderUncertainPrompts();
   },20000);
   if(!send(frame)){promptOutbox.get(frame.requestId).uncertain=true;pendingDelivery=null;if(mode==='prompt')setStreaming(false);renderUncertainPrompts();}
@@ -4181,7 +4216,7 @@ function clockTime(value) { const date=new Date(value);return Number.isNaN(date.
 // 最近一轮 needs the Host's start-of-turn snapshot (Pi and Codex Work tasks).
 function turnScopeState(task=currentTask()) {
   if(!task || task.workspaceKind==='chat')return {available:false,reason:'聊天没有项目改动'};
-  if(['claude','cursor','grok'].includes(task.engine))return {available:false,reason:engineName(task.engine)+' 暂不支持最近一轮'};
+  if(['claude','cursor','grok','antigravity'].includes(task.engine))return {available:false,reason:engineName(task.engine)+' 暂不支持最近一轮'};
   if(!task.turnSnapshot)return {available:false,reason:'发送消息后开始记录最近一轮'};
   if(!task.turnSnapshot.tree)return {available:false,reason:'最近一轮快照不可用'};
   return {available:true,reason:''};

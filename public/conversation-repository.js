@@ -358,7 +358,7 @@ export class ConversationRepository {
   }
   _read(id, type, params, context, priority = 2) {
     const query = new URLSearchParams({...params,...(this.displayMode?{displayMode:this.displayMode}:{})}).toString(), url = `/api/conversations/${encodeURIComponent(id)}/${type}${query ? `?${query}` : ''}`;
-    const timeoutMs = type === 'meta' ? 3000 : type === 'changes' ? 8000 : 10000;
+    const timeoutMs = type === 'meta' || type === 'commands' ? 3000 : type === 'changes' ? 8000 : 10000;
     const actor=this._actor(id), key=keyFor(context.userScope, context.authGeneration, url);
     actor.readKeys??=new Set();actor.readKeys.add(key);
     return this.pool.run(key, signal => this.transport.read(url, context, signal), { priority: Math.min(priority,actor.priority??priority), timeoutMs, signal: this.authController.signal }).then(value => {
@@ -366,9 +366,17 @@ export class ConversationRepository {
       if (!value || value.userScope !== context.userScope) throw new SyncError('unauthorized');
       return value;
     }).catch(error => {
-      if (error.code === 'unauthorized' && this._valid(context)) { this.setScope(undefined); try { this.onUnauthorized(); } catch {} }
+      // A failed auxiliary receipt read must preserve the existing recovery copy.
+      if (type !== 'commands' && error.code === 'unauthorized' && this._valid(context)) { this.setScope(undefined); try { this.onUnauthorized(); } catch {} }
       throw error;
     }).finally(()=>actor.readKeys.delete(key));
+  }
+  async commandReceipt(id, requestId, bindingEpoch) {
+    const context = this._context(id);
+    const frame = await this._read(id, 'commands', { requestId }, context, 0);
+    identity(frame, id);
+    if (!this._valid(context) || (bindingEpoch && bindingEpoch !== frame.bindingEpoch)) throw new SyncError('stale_receipt');
+    return Array.isArray(frame.commands) ? frame.commands.find(row => row?.requestId === requestId && row.bindingEpoch === frame.bindingEpoch) : undefined;
   }
   sync(id, { priority = 2, forceSnapshot = false } = {}) {
     if (!this.scope || this.closed) return Promise.resolve(undefined);

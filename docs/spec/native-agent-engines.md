@@ -2,6 +2,12 @@
 
 Current P1 contract: [Agent availability](workbench-p1.md#agent-availability).
 
+## Google Antigravity CLI
+
+[Antigravity](antigravity-cli.md) adds a native ACP Agent to Chat and Work. Its
+version, authentication, settings and capability boundaries are defined in that
+contract.
+
 ## Codex 0.170.0 and GPT-6.2 defaults — 2026-11-18
 
 Tracking: [Server #168](https://github.com/awangs1986/pi-coffee-server/issues/168).
@@ -59,7 +65,7 @@ verification evidence](../reviews/codex-native-search-20261109.md).
 
 The [durable preparation contract](task-preparation.md) owns create-chat, create-work, native-fork and handoff-fork orchestration. Agent adapters supply bounded native operations, operation/turn-bound receipts and ownership-aware cleanup; prompt acknowledgement is not turn completion. Readiness inspects only the selected scoped engine. Preserve the supported engine matrix, native permissions, preparation restrictions and repository-free Pi/Codex Chat rules. Takeover and manual compression retain their separate contracts. The replacement was activated in 0.94; 0.84 remains the historical pre-refactor baseline.
 
-> Current Work engines: Pi, Codex CLI, Claude Code, Cursor and Grok Build. [Cursor/Claude](cursor-claude.md) and [Grok](grok-build.md) supplement the initial M0–M5 contract. Read their actual-account and capability limits before claiming parity. Current refresh: published main `789a0d1` plus local candidate `e7f8ce5`; [weekly evidence and remaining gaps](../reviews/spec-freshness-20261013.md).
+> Current Work engines: Pi, Codex CLI, Claude Code, Cursor, Grok Build and Antigravity. [Cursor/Claude](cursor-claude.md) and [Grok](grok-build.md) supplement the initial M0–M5 contract. Read their actual-account and capability limits before claiming parity. Current refresh: published main `789a0d1` plus local candidate `e7f8ce5`; [weekly evidence and remaining gaps](../reviews/spec-freshness-20261013.md).
 
 Initial milestone status (2026-09-23): **M0–M5 implemented, merged and deployed**. This dated status does not certify later Cursor/Grok integrations or current upstream accounts. See [M5 deployment evidence](../reviews/native-agents-m5-20260923.md) and [supported capabilities](../deployment/native-agents.md).
 Date: 2026-09-23. Owner decisions were synthesized from the current discussion.
@@ -74,7 +80,7 @@ Users also need the same Gitea workflow regardless of engine: choose a Project a
 
 ## Solution
 
-The User VM Host has engine-specific Adapters for Pi, Codex, Claude Code, Cursor and Grok Build. Keep one Browser Shell, the transparent Web Server, existing Gitea identity and routing, and the existing Workspace and file services. Each Task remains one Conversation on one User VM with one stable Workspace, and additionally binds to one Agent Engine and its own native Session identity.
+The User VM Host has engine-specific Adapters for Pi, Codex, Claude Code, Cursor, Grok Build and Antigravity. Keep one Browser Shell, the transparent Web Server, existing Gitea identity and routing, and the existing Workspace and file services. Each Task remains one Conversation on one User VM with one stable Workspace, and additionally binds to one Agent Engine and its own native Session identity.
 
 Pi retains the existing PI Coffee customizations. Codex and Claude Code retain their native prompts, tools, Skills, context management, configuration, authentication and permission behavior. The platform translates supported interactions and displays capabilities; it does not rebuild their agent loops or inject the Pi Harness. Users authenticate through each installed engine's own supported flow in their User VM.
 
@@ -134,7 +140,7 @@ This maintained contract is implemented for the version-pinned interfaces; live 
 3. **NE-03 — Pi customization isolation.** Preserve Pi's current Chat/Work policies, prompts, tools, LSP Skill/CLI integration, plugins, search/subagent configuration and native automatic compaction plus experimental manual Handoff. Move automatic Pi configuration injection behind the Pi Adapter. Do not install or inject those customizations, system prompts, tool restrictions, environment overrides or Relay routing into Codex or Claude Code. Existing ordinary project instructions remain subject to each engine's native discovery rules; the platform must not synthesize Pi instructions into another engine's project configuration.
 4. **NE-04 — Native permissions.** Preserve the trusted User VM owner deployment and its existing Git/file service boundaries. No new PI Coffee command sandbox or approval tier is introduced. This does not remove Codex or Claude Code's own permission, approval, trust or sandbox behavior, and the platform must not automatically enable bypass settings. Surface supported native requests and use native user configuration without rewriting it to imitate Pi.
 5. **NE-05 — Stable identity.** Persist the selected engine, native Session identifier when established, owning VM, Workspace identity and creation/binding state. A native Session identifier is scoped by engine and VM; it is not assumed to equal the platform Conversation ID. Existing records without engine metadata resolve to Pi. Keep native identity out of authorization decisions supplied by the browser. A missing native transcript must produce a recoverable error, not an empty replacement Session.
-6. **NE-06 — Engine creation and explicit takeover.** New Work tasks choose any of the five Host-advertised engines. Ordinary creation retries, reconnects, model changes and archive/restore preserve the engine and native binding. Only the owner-confirmed [Work Pi/Codex takeover](agent-takeover.md) may replace the active binding, after drift consent and successful reconstruction in a fresh native session. Chat remains on its selected Pi or Codex engine and cannot upgrade; Claude, Cursor and Grok are not switchable. Persist authoritative native IDs; never resend uncertain prompts or silently fall back to another engine. Validate the registered workspace before starting an Agent.
+6. **NE-06 — Engine creation and explicit takeover.** New Work tasks choose any ready Host-advertised engine. Ordinary creation retries, reconnects, model changes and archive/restore preserve the engine and native binding. Only the owner-confirmed [Work Pi/Codex takeover](agent-takeover.md) may replace the active binding, after drift consent and successful reconstruction in a fresh native session. Chat remains on its selected Pi or Codex engine and cannot upgrade; Claude, Cursor and Grok are not switchable. Persist authoritative native IDs; never resend uncertain prompts or silently fall back to another engine. Validate the registered workspace before starting an Agent.
 
 7. **NE-07 — Workspace identity versus mode.** Keep Chat and Project Workspace semantics, independent clones, assigned branches, paths and file ownership unchanged. The existing Chat/Work product labels must not claim that Codex or Claude Code is running Pi's Chat/Work policy. Native planning, reasoning or permission modes are native capabilities, not automatic translations of Pi slash commands. A native mode change does not move the Workspace.
 8. **NE-08 — Codex transport.** Prefer the installed native Codex App Server using its documented local stdio protocol behind the Host. Keep the process and native history in the User VM and translate thread/turn/item lifecycle into the common Host contract. No MCP layer or externally exposed Codex listener is required. Pin and record the verified CLI/protocol version; generate or consume version-appropriate schemas where provided. Experimental upstream interfaces are a version-validation requirement, not a claim of stable support across arbitrary releases.

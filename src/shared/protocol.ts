@@ -14,13 +14,19 @@ export const MAX_FRAME_BYTES = 1024 * 1024;
 export const MAX_PROMPT_CHARS = MAX_FRAME_BYTES;
 export const MAX_REQUEST_ID_CHARS = 256;
 
-export type AgentEngine = "pi" | "codex" | "claude" | "cursor" | "grok";
+export const AGENT_ENGINES = ["pi", "codex", "claude", "cursor", "grok", "antigravity"] as const;
+export type AgentEngine = typeof AGENT_ENGINES[number];
+export const CONTEXT_RESET_ENGINES: readonly AgentEngine[] = ["pi", "codex"];
 /** Repository-free Chat engines. Availability/authentication is checked separately. */
-export const CHAT_ENGINES: readonly AgentEngine[] = ["pi", "codex"];
+export const CHAT_ENGINES: readonly AgentEngine[] = [...CONTEXT_RESET_ENGINES, "antigravity"];
 export function parseAgentEngine(value: unknown): AgentEngine {
   if (value === undefined) return "pi";
-  if (value === "pi" || value === "codex" || value === "claude" || value === "cursor" || value === "grok") return value;
-  throw new Error("Unknown Agent; choose Pi, Codex, Claude Code, Cursor or Grok Build");
+  if (isAgentEngine(value)) return value;
+  throw new Error("Unknown Agent; choose Pi, Codex, Claude Code, Cursor, Grok Build or Antigravity");
+}
+
+export function isAgentEngine(value: unknown): value is AgentEngine {
+  return AGENT_ENGINES.some(engine => engine === value);
 }
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -208,8 +214,8 @@ export interface AgentCapabilities {
 }
 
 export function capabilitiesFor(engine:AgentEngine):AgentCapabilities {
-  const pi=engine==="pi",claude=engine==="claude",cursor=engine==="cursor",grok=engine==="grok";
-  return {models:true,images:pi||claude||cursor,stop:true,questions:true,tools:true,thinking:pi||claude,steer:pi,followUp:pi||claude||cursor||grok,stats:pi||claude,commands:pi||claude||cursor||grok,extensions:pi,compact:pi,rename:pi||claude,cleanup:pi};
+  const pi=engine==="pi",claude=engine==="claude",cursor=engine==="cursor",grok=engine==="grok",antigravity=engine==="antigravity";
+  return {models:true,images:pi||claude||cursor||antigravity,stop:true,questions:true,tools:true,thinking:pi||claude||antigravity,steer:pi,followUp:pi||claude||cursor||grok||antigravity,stats:pi||claude,commands:pi||claude||cursor||grok||antigravity,extensions:pi,compact:pi,rename:pi||claude,cleanup:pi};
 }
 
 export interface UiResponse {
@@ -458,13 +464,13 @@ function parseClientFrame(value:Record<string,unknown>):ClientFrame {
     case "list_sessions":
       return { v: PROTOCOL_VERSION, type: "list_sessions" };
     case "get_model_catalog":
-      if(!["pi","codex","claude","cursor","grok"].includes(String(value.engine)))throw new ProtocolError("invalid_frame","Unknown Agent model catalog");
-      return {v:PROTOCOL_VERSION,type:"get_model_catalog",engine:parseAgentEngine(value.engine),...withRequestId(value)};
+      if(!isAgentEngine(value.engine))throw new ProtocolError("invalid_frame","Unknown Agent model catalog");
+      return {v:PROTOCOL_VERSION,type:"get_model_catalog",engine:value.engine,...withRequestId(value)};
     case "get_models":
       return { v: PROTOCOL_VERSION, type: "get_models", ...withRequestId(value) };
     case "get_command_catalog":
-      if(!["pi","codex","claude","cursor","grok"].includes(String(value.engine)))throw new ProtocolError("invalid_frame","Unknown Agent command catalog");
-      return {v:PROTOCOL_VERSION,type:"get_command_catalog",engine:parseAgentEngine(value.engine),...withRequestId(value)};
+      if(!isAgentEngine(value.engine))throw new ProtocolError("invalid_frame","Unknown Agent command catalog");
+      return {v:PROTOCOL_VERSION,type:"get_command_catalog",engine:value.engine,...withRequestId(value)};
     case "set_display_mode":
       if(value.mode!=="compact"&&value.mode!=="detailed")throw new ProtocolError("invalid_frame","Invalid display mode");
       return {v:PROTOCOL_VERSION,type:"set_display_mode",mode:value.mode,...withRequestId(value)};

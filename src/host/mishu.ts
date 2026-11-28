@@ -413,8 +413,8 @@ export class MishuCoordinator {
   const targetId=input.targetId===undefined?id:this.lookupTargetId(input.targetId),target=await this.workspaces.lookup(targetId);
   const targetBinding=target&&binding(target),epoch=this.quickEpoch.get(id)??0;
   if(!target||!visible(target)||targetId!==id&&!config.targets.some(t=>t.id===targetId&&t.binding===targetBinding))throw Error('Evidence requires a current configured target; view-all does not grant transcript access');
-  // Cursor/Grok have no verified passive source reader. Never open a session for evidence.
-  const read=['cursor','grok'].includes(target.engine??'pi')?undefined:await this.historyReader?.(targetId);
+  // ACP engines have no verified passive source reader. Never open a session for evidence.
+  const read=['cursor','grok','antigravity'].includes(target.engine??'pi')?undefined:await this.historyReader?.(targetId);
   const currentSource=await this.source(id),currentTarget=await this.workspaces.lookup(targetId),current=this.state.chats[id];
   if((this.quickEpoch.get(id)??0)!==epoch||binding(currentSource)!==sourceBinding||!current?.selected||!current.enabled||current.sourceBinding!==sourceBinding||!currentTarget||!visible(currentTarget)||binding(currentTarget)!==targetBinding||targetId!==id&&!current.targets.some(t=>t.id===targetId&&t.binding===targetBinding))throw Error('Evidence authorization or binding changed during read');
   const result=queryEvidence(targetId,read,input);return {...result,entries:result.entries.map(entry=>({...entry,sourceBinding:targetBinding!}))};

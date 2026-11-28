@@ -294,7 +294,7 @@ export class WebServer {
         json(response,200,{webBackendCommit:backend.commit,webVersion:backend.version,frontendCommit:frontend.commit,frontendVersion:frontend.version,hostBackendCommit:releaseCommit(body.hostBackendCommit),hostVersion:releaseVersion(body.hostVersion),hostPlugins:publicPluginReleases(body.hostPlugins),diskBackup:actor ? publicDiskBackupStatus(body.diskBackup) : undefined});
       }catch{json(response,503,{error:'Release status unavailable'});}return;
     }
-    const engineRead = path === '/api/engines' || /^\/api\/engines\/(?:directory|(?:pi|codex|claude|cursor|grok)(?:\/retry)?)$/.test(path);
+    const engineRead = path === '/api/engines' || /^\/api\/engines\/(?:directory|(?:pi|codex|claude|cursor|grok|antigravity)(?:\/retry)?)$/.test(path);
     if(path === "/api/backup" || path === "/api/completion-speech" || path === "/api/mishu" || path === "/api/workspace" || engineRead || path === "/api/runtime" || path === "/api/skills" || path === "/api/runners" || path === "/api/sshme") {
       const session=await this.identity?.authorize(request);
       if(this.identity && !session) {json(response,401,{error:"Login required"});return;}

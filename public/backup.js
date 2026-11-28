@@ -60,7 +60,7 @@ export function initBackupControls({context,onOpen=()=>{},request=async(body,sig
     renderRestoreControls({data,output,request,signal:active.signal,current,refresh:()=>read(data.canManage?{action:'status',scope}:undefined)});
     renderAccountRecoveryControls({data,output,request,signal:active.signal,current,refresh:()=>read(data.canManage?{action:'status',scope}:undefined)});
     renderPersonalCollections({data,output,request,signal:active.signal,current,refresh:()=>read({action:'status',scope})});
-    const excluded=document.createElement('p');excluded.textContent='本期保护 Pi / Codex；Claude / Cursor / Grok 延期，不计入已保护范围。';output.append(excluded);
+    const excluded=document.createElement('p');excluded.textContent='本期保护 Pi / Codex；Claude / Cursor / Grok / Antigravity 延期，不计入已保护范围。';output.append(excluded);
     if(!data.tasks?.length){const empty=document.createElement('p');empty.textContent='当前账号没有任务。';output.append(empty);}
     for(const task of data.tasks||[]){
      const row=document.createElement('section');row.style.cssText='border-top:1px solid currentColor;padding:10px 0;overflow-wrap:anywhere';

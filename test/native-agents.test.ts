@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {afterEach,it,expect,vi} from 'vitest';
 import {IDBFactory,IDBDatabase as FakeIDBDatabase} from 'fake-indexeddb';
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();history.replaceState(null,'','/');localStorage.clear();sessionStorage.clear();vi.resetModules();});
-async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUser?:string,workspaceRead?:Promise<void>,nativeReady=false){
+async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUser?:string,workspaceRead?:Promise<void>,nativeReady=false,receiptState?:string){
  document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
  Object.defineProperty(window,'matchMedia',{value:(query:string)=>({matches:wide && query.includes('min-width'),addEventListener(){}}),configurable:true});Element.prototype.scrollTo=vi.fn();
  const sidebar:{pinned?:string[];showGroups?:boolean;assignments:Record<string,string|null>;collapsed:string[];groups?:Array<{id:string;name:string}>;hiddenProjects?:string[]}={assignments:{} as Record<string,string|null>,collapsed:[] as string[]};
@@ -12,10 +12,19 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
  vi.stubGlobal('WebSocket',Socket);
  vi.stubGlobal('fetch',vi.fn(async(url:any,init:any)=>{
   if(url==='/api/skills') {const body=JSON.parse(init.body);requests.push(body);return {ok:true,status:200,json:async()=>body.action==='discover'?{revision:'a'.repeat(40),skills:[{name:'demo',description:'Demo skill',subdir:'skills/demo',installed:false},{name:'other',description:'Other skill',subdir:'skills/other',installed:false}],warnings:[]}:body.action==='detail'?{content:'---\nname: sample\ndescription: Fixture skill.\n---\n<script>not executable</script>'}:body.action==='list'?{directory:'/home/demo/.pi/agent/skills',skills:[{id:'skill-1',name:'sample',description:'Fixture skill.',managed:true,enabled:true,path:'/home/demo/.pi/agent/skills/sample/SKILL.md',revision:'abcdef123456',repoUrl:'https://example.com/skills.git',ref:'main',subdir:'skills/sample'}],warnings:[]}:({ok:true})};}
+  const receiptRoute=typeof url==='string'&&/^\/api\/conversations\/([^/]+)\/commands\?/.exec(url);
+  if(receiptRoute){
+   if(!receiptState||receiptState==='live')return new Response(null,{status:404});
+   const query=new URL(url,'http://fixture').searchParams;
+   return new Response(JSON.stringify({
+    userScope:receiptState==='foreign'?'other-owner':authUser,conversationId:decodeURIComponent(receiptRoute[1]),bindingEpoch:'binding-1',
+    commands:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState}],
+   }));
+  }
   if(url==='/auth/me'&&authUser)return {ok:true,status:200,json:async()=>({auth:true,user:authUser})};
   if(url==='/api/workspace'&&!init?.body)await workspaceRead;
   if(url==='/api/me')return {ok:true,json:async()=>null};
-  if(url==='/api/engines')return {ok:!legacy,json:async()=>({takeover:true,clearChatContext:true,chatEngines:['pi','codex'],contextResetEngines:['pi','codex'],engines:[{id:'pi',name:'Pi',available:true,modelCatalog:piCatalog},{id:'codex',name:'Codex',available:true,modelCatalog:catalog},{id:'claude',name:'Claude Code',available:nativeReady,modelCatalog:nativeReady,reason:'CLI unavailable'},{id:'cursor',name:'Cursor',available:nativeReady,modelCatalog:false},{id:'grok',name:'Grok Build',available:nativeReady,modelCatalog:false}]})};
+  if(url==='/api/engines')return {ok:!legacy,json:async()=>({takeover:true,clearChatContext:true,chatEngines:['pi','codex','antigravity'],contextResetEngines:['pi','codex'],engines:[{id:'pi',name:'Pi',available:true,modelCatalog:piCatalog},{id:'codex',name:'Codex',available:true,modelCatalog:catalog},{id:'claude',name:'Claude Code',available:nativeReady,modelCatalog:nativeReady,reason:'CLI unavailable'},{id:'cursor',name:'Cursor',available:nativeReady,modelCatalog:false},{id:'grok',name:'Grok Build',available:nativeReady,modelCatalog:false},{id:'antigravity',name:'Antigravity',available:nativeReady,modelCatalog:false}]})};
   const body=init?.body?JSON.parse(init.body):null;if(!body)return {ok:true,json:async()=>({projects,conversations,sidebar,vmId:'linux001',capabilities:{chatWorkspaces:true}})};
   requests.push(body);if(body.action==='takeover'){const task=conversations.find(c=>c.id===body.id);task.takeover??={id:'switch-1',status:'preparing',from:body.expectedEngine,to:body.engine};return {ok:true,json:async()=>task.takeover};}
   if(body.action==='sidebar_pin'){sidebar.pinned=body.pinned?[body.id,...(sidebar.pinned??[]).filter(id=>id!==body.id)]:(sidebar.pinned??[]).filter(id=>id!==body.id);return {ok:true,json:async()=>structuredClone(sidebar)};}
@@ -34,7 +43,7 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
 }
 it('fixes Agent at Task creation, scopes Model controls and ignores obsolete socket frames',async()=>{
  const app=await setup();const select=document.querySelector<HTMLSelectElement>('#task-engine')!;
- expect([...select.options].map(o=>o.value)).toEqual(['pi','codex','claude','cursor','grok']);expect(select.options[2].disabled).toBe(true);
+ expect([...select.options].map(o=>o.value)).toEqual(['pi','codex','claude','cursor','grok','antigravity']);expect(select.options[2].disabled).toBe(true);
  chooseWork();select.value='codex';select.dispatchEvent(new Event('change'));document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const created=app.requests.find(r=>r.action==='conversation');expect(created.engine).toBe('codex');expect(select.disabled).toBe(true);
  expect(app.frames.find(f=>f.type==='open')).toMatchObject({sessionId:created.id,nativeProtocol:1});
@@ -67,7 +76,7 @@ it.each(['pi','codex'])('shows the current %s model as a text-only existing conv
  expect([...button.querySelectorAll('svg')].every(icon=>!icon.classList.contains('hidden'))).toBe(true);
 });
 it('keeps Pi available and disables native choices on a legacy Host',async()=>{
- await setup(true);const options=[...document.querySelector<HTMLSelectElement>('#task-engine')!.options];expect(options.map(o=>o.disabled)).toEqual([false,true,true,true,true]);
+ await setup(true);const options=[...document.querySelector<HTMLSelectElement>('#task-engine')!.options];expect(options.map(o=>o.disabled)).toEqual([false,true,true,true,true,true]);
 });
 it('keeps the active Pi reply and Stop available after a rejected queued command',async()=>{
  const mode='follow_up';
@@ -966,6 +975,27 @@ it.each(['pi','codex'])('preserves an unacknowledged %s message after disconnect
  const recover=[...document.querySelectorAll<HTMLButtonElement>('#thread button')].find(b=>b.textContent==='恢复到输入框');expect(recover).toBeDefined();recover!.click();
  expect(prompt.value).toBe('Do not lose this instruction');expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
+it.each(['running','settled','live','accepted','uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
+ const app=await setup(false,false,true,false,'own-coffee',undefined,false,receiptState);
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
+ const opened={type:'opened',sessionId:id,engine:'codex',state:{}};
+ ws.receive(opened);ws.receive({type:'history',sessionId:id,entries:[]});
+ const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;
+ prompt.value='继续';prompt.dispatchEvent(new Event('input'));document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:1'}));
+ await vi.advanceTimersByTimeAsync(50);
+ const next=app.sockets.at(-1);expect(next).not.toBe(ws);
+ next.receive(opened);
+ next.receive({type:'history',sessionId:id,entries:[{kind:'user',id:'user-1',text:'继续'}]});
+ if(receiptState==='live')next.receive({type:'event',sessionId:id,requestId:app.frames.find(f=>f.type==='prompt').requestId,cursor:1,event:{type:'run_started'}});
+ await vi.advanceTimersByTimeAsync(500);
+ const thread=document.querySelector('#thread')!;
+ expect(thread.textContent).toContain('继续');
+ expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live'].includes(receiptState));
+ expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
+});
+
 it('rejects an oversized prompt before sending and keeps the composer draft',async()=>{
  const app=await setup();document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
@@ -1154,6 +1184,7 @@ it('preserves the private prompt outbox when another tab invalidates only transc
  const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;prompt.value='Keep my unconfirmed instruction';prompt.dispatchEvent(new Event('input'));document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
  window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:other-tab-archive'}));await vi.advanceTimersByTimeAsync(20);
  const next=app.sockets.at(-1);next.receive(opened);next.receive({type:'history',sessionId:'outbox-other-tab',entries:[]});
+ await vi.advanceTimersByTimeAsync(50);
  expect(document.querySelector('#thread')!.textContent).toContain('Keep my unconfirmed instruction');
  expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
@@ -1572,4 +1603,24 @@ it('keeps the persistent goal visible between turns and pauses/resumes only on n
  document.querySelector<HTMLButtonElement>('#new-task')!.click();await vi.advanceTimersByTimeAsync(10);
  expect(bar().hidden).toBe(true);
  ws.receive({type:'event',sessionId:id,event:{type:'goal_updated',goal}});expect(bar().hidden).toBe(true);
+});
+
+it('selects a ready Antigravity for Chat and reads settings only after opening the task',async()=>{
+ const app=await setup(false,false,true,false,undefined,undefined,true);
+ const select=document.querySelector<HTMLSelectElement>('#task-engine')!;
+ expect(select.querySelector<HTMLOptionElement>('option[value="antigravity"]')?.disabled).toBe(false);
+ expect(select.querySelector<HTMLOptionElement>('option[value="grok"]')?.disabled).toBe(true);
+ select.value='antigravity';select.dispatchEvent(new Event('change'));
+ expect(app.frames.some(f=>f.type==='get_model_catalog'&&f.engine==='antigravity')).toBe(false);
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const task=app.requests.find(r=>r.action==='conversation');
+ expect(task).toMatchObject({engine:'antigravity',workspaceKind:'chat'});
+ const ws=app.sockets[0];
+ ws.receive({type:'opened',sessionId:task.id,engine:'antigravity',state:{},capabilities:{models:true,thinking:true,images:true}});
+ ws.receive({type:'history',sessionId:task.id,entries:[]});
+ const model={provider:'antigravity',id:'gemini-fixture'};
+ ws.receive({type:'models',sessionId:task.id,models:[model],current:model,thinkingLevel:'medium',thinkingLevels:['medium','extra']});
+ expect(document.querySelector('#agent-menu-btn')?.textContent).toContain('gemini-fixtu');
+ expect(document.querySelector('#agent-thinking-row')?.classList.contains('hidden')).toBe(false);
+ expect(document.querySelector('#sp-chat-actions')?.classList.contains('hidden')).toBe(true);
 });
