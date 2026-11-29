@@ -121,7 +121,7 @@ const pendingToolFills = new Set();
 let activeRecoveryGeneration=null;
 let connected = false, opened = false, streaming = false, compacting = false, modelPending = null;
 let activeId = null;
-let currentUser = null;
+let currentUser = null, signInHref = null;
 const completionReads=new CompletionReads();
 let closeNativeCommandResult;
 let completionSpeech=null;
@@ -1631,7 +1631,14 @@ function setConnection(text, kind) {
   queueControls.connection(connected);
   // The footer dot is too subtle: the center column must also announce a lost link.
   ui.connBanner.classList.toggle('hidden', connected);
-  if (!connected) ui.connBanner.textContent = text || '连接已断开，正在自动重连…';
+  if (!connected) {
+    ui.connBanner.textContent = signInHref ? '登录已失效。' : text || '连接已断开，正在自动重连…';
+    if(signInHref){
+      const link=el('a','','重新登录');
+      link.href=signInHref;
+      ui.connBanner.append(' ',link);
+    }
+  }
   refreshComposer();
 }
 function setStreaming(active) {
@@ -1666,7 +1673,7 @@ function refreshComposer() {
   for(const selector of ['#composer-card','#queue','#thread','#project-controls','#workspace-panel','.topbar-actions','#stats-wrap'])$(selector)?.toggleAttribute('inert',switching);
   // Cached views contain only safe text, paging and expansion controls.
   ui.thread.toggleAttribute('inert',switching);
-  ui.prompt.disabled=ui.attach.disabled=ui.file.disabled=ui.stop.disabled=switching;
+  ui.prompt.disabled=ui.attach.disabled=ui.file.disabled=ui.stop.disabled=switching||Boolean(signInHref);
   if(switching){closeAgentMenu();closeTaskDetails();ui.slash.classList.add('hidden');}
 
   const pendingNewTaskFiles = !opened && filesAwaitingTransfer.length > 0;
@@ -1693,21 +1700,20 @@ function refreshComposer() {
 }
 
 
-// Who am I? The Web Server answers from the Gitea cookie (ADR-0004). Without a
-// valid login the shell is useless, so go to the login page instead of
-// retrying a WebSocket that will only be refused.
+// Reconnect checks the Web session before opening a socket. An expired login
+// keeps this document open so the user can choose when to sign in again.
 async function whoAmI(epoch, signal) {
   try {
     const response = await fetch('/auth/me', { cache: 'no-store', signal });
     if(epoch!==connectionEpoch)return false;
     if (response.status === 401) {
-      revokeCachedIdentity();
-      const revokedEpoch=connectionEpoch;
-      await clearPreviews();
       const body = await response.json().catch(() => ({}));
-      if(revokedEpoch!==connectionEpoch)return false;
+      if(epoch!==connectionEpoch)return false;
       const loginUrl=body?.loginUrl==='/auth/login'?'/auth/login':'/login';
-      location.href=loginUrl+'?returnTo='+encodeURIComponent(location.pathname);
+      signInHref=loginUrl+'?returnTo='+encodeURIComponent(location.pathname);
+      revokeCachedIdentity();
+      setConnection('登录已失效。','error');
+      await clearPreviews();
       return false;
     }
     if (response.status === 503) {
@@ -1716,9 +1722,10 @@ async function whoAmI(epoch, signal) {
       scheduleReconnect();
       return false;
     }
-    if (!response.ok) return true;
+    if (!response.ok) return !signInHref;
     const info = await response.json();
     if(epoch!==connectionEpoch)return false;
+    signInHref=null;
     const previousUser=currentUser,previousId=activeId;
     backupControls.close();
     currentUser = typeof info.user==='string' ? info.user : info.user?.id ? 'gitea-'+info.user.id : null;
@@ -1749,7 +1756,7 @@ async function whoAmI(epoch, signal) {
     }
     return true;
   } catch {
-    return true;   // the Web Server may be restarting; let the socket retry decide
+    return !signInHref; // A confirmed expiry still requires authorization before a socket.
   }
 }
 function revokeCachedIdentity({discardDrafts=false}={}){
@@ -1769,7 +1776,22 @@ function revokeCachedIdentity({discardDrafts=false}={}){
   backupControls.close();
   opened=false;historyReady=false;connected=false;activeBindingEpoch=null;currentUser=null;completionSpeech?.scopeChanged();activeId=null;workspaceState=null;sessions=[];workspaceRequestSeq++;
   if (!ui.modal.classList.contains('hidden')) ui.modalCancel.click();
+  ui.userBtn.classList.add('hidden');ui.userBtn.disabled=true;ui.userName.textContent='';
+  streaming=false;compacting=false;statsCache=null;capabilities=null;
+  workspaceChanges=null;workspaceSync=null;
+  skillPanel.close();setWorkspaceOpen(false);closeDiffDialog();closeTaskDetails();closeAgentMenu();
+  closeProjectCreateMenu();closeGitHubPicker();closePlugins();closeNativeCommandResult?.();
+  githubAccountManager.close();
+  githubAccountId='';githubAccountRows=[];githubRepos=null;
+  $('#github-account-select').replaceChildren();
+  $('#github-search').value='';$('#github-list').replaceChildren();
+  ui.projectSelect.replaceChildren(new Option('选择仓库',''));
+  ui.startBranch.value='';ui.startBranch.placeholder='默认项目分支';$('#remote-branches').replaceChildren();
+  sidebarDragId=null;closeMenu();ui.search.value='';renderSearchResults();setSearchOpen(false);
+  renderSessionListContent();renderHeader();
   clearExtensionUi();uiDrafts.clear();promptOutbox.clear();resetThread();refreshComposer();renderAgentSettings();
+  for(const dialog of document.querySelectorAll('dialog[open]'))closeDialogElement(dialog);
+  $('#runner-password').value='';$('#sshme-password').value='';
 }
 window.addEventListener('storage',event=>{
   if(completionReads.key()&&(event.key===null||event.key?.startsWith(completionReads.key()))){completionReads.refresh();renderSessionList();return;}
@@ -3784,6 +3806,7 @@ function setWorkspaceOpen(open) {
   $('#workspace-panel').classList.toggle('hidden', !open);
 }
 async function loadWorkspace() {
+  if(signInHref)return;
   const seq=++workspaceRequestSeq;
   try {
     const data=await workspaceApi();if(seq!==workspaceRequestSeq)return;

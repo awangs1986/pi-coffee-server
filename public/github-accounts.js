@@ -55,11 +55,19 @@ export function initGitHubAccounts({onOpen=()=>{},projects=()=>[],bind=async()=>
    }
   }catch(error){if(sequence===epoch)status(error.message);}
  }
- function open(){onOpen();dialog.showModal();void refresh();}
- $('github-accounts-btn').addEventListener('click',open);$('github-accounts-close').addEventListener('click',()=>{epoch++;dialog.close();});$('github-accounts-refresh').addEventListener('click',()=>void refresh());
+ function clear(){
+  epoch++;
+  $('github-accounts-list').replaceChildren();
+  $('github-legacy-project').replaceChildren();$('github-legacy-row').hidden=true;
+  $('github-task-row').hidden=true;$('github-task-summary').textContent='';$('github-task-clear').onclick=null;
+  $('github-connect').disabled=true;status('');
+ }
+ function open(){if(busy)return;clear();onOpen();dialog.showModal();void refresh();}
+ function close(){clear();if(dialog.open)dialog.close();}
+ $('github-accounts-btn').addEventListener('click',open);$('github-accounts-close').addEventListener('click',close);$('github-accounts-refresh').addEventListener('click',()=>void refresh());
  $('github-connect').addEventListener('click',()=>{
   if(busy)return;const popup=window.open('about:blank','_blank');if(popup)popup.opener=null;
   void action(async()=>{try{const result=await githubAccountRequest({action:'connect'});if(popup)popup.location.href=result.authorizeUrl;else throw Error('请允许弹出窗口后重试');status('请在 GitHub 选择账号并授权，完成后点击刷新。');}catch(error){popup?.close();throw error;}});
  });
- window.addEventListener('focus',()=>{if(dialog.open&&!busy)void refresh();});return {open,refresh};
+ window.addEventListener('focus',()=>{if(dialog.open&&!busy)void refresh();});return {open,refresh,close};
 }

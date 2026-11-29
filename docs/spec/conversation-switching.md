@@ -480,6 +480,10 @@ receipts retain their separate lifecycles.
 When a periodic Gitea user check times out or receives a temporary failure,
 Web denies the protected request with a retryable status and retains the
 session record. WebSocket recovery retries the authorization in place.
-An expired session, removed account route or provider denial requires login
-again. A Host transport authorization failure does not revoke the Browser's
-Gitea login.
+When the Browser's identity check returns 401, the Browser closes the old
+connection, clears the protected view, and offers a sign-in link on the same
+page. The link returns to the current Conversation route after sign-in.
+Until identity is confirmed again, the Browser keeps the saved text draft
+under its original account, pauses editing, and opens no execution socket.
+A Host transport authorization failure does not revoke the Browser's Gitea
+login.

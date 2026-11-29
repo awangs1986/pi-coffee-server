@@ -40,7 +40,7 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
   const conversations = ['a', 'b', 'c'].map(id => ({ id, name: `Conversation ${id}`, engine, workspaceKind: engine === 'pi' ? 'chat' : 'work', createdAt: '2026-10-03T00:00:00Z' }));
   const syncReads: string[] = [];
   const syncStates = new Map<string, any>(conversations.map(c => [c.id, { revision: '1', runState: 'running', entries: [{ kind: 'assistant', id: c.id + '-answer', entityRevision: '1', text: 'SYNC-' + c.id }] }]));
-  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, preparation:null as PreparationFixture|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, deferred: new Map<string, (response: Response) => void>() };
+  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, preparation:null as PreparationFixture|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authStatus:200, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, deferred: new Map<string, (response: Response) => void>() };
   const snapshot = (id: string) => { const state = syncStates.get(id)!; return { syncProtocol: 2, userScope:network.user, conversationId: id, sessionId: id, bindingEpoch: 'epoch-' + id, snapshotId: 'snapshot-' + id + '-' + state.revision, baseRevision: state.revision, headRevision: state.revision, olderCursor: state.olderCursor || null, sourceFreshness: 'current', lastSourceCheckAt:state.lastSourceCheckAt||'2026-10-03T00:00:00Z', runState: state.runState, entries: state.entries }; };
   const sockets: Socket[] = [];
   const transport={holdHandshake:false,replyPings:false};
@@ -56,7 +56,11 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
     const body = init?.body ? JSON.parse(init.body) : {};
     let data: any = {};
-    if (url === '/auth/me') {await network.authGate;data = { auth: true, user: network.user };}
+    if (url === '/auth/me') {
+      await network.authGate;
+      if(network.authStatus===401)return new Response(JSON.stringify({loginUrl:'/auth/login'}),{status:401});
+      data = { auth: true, user: network.user };
+    }
     else if (url === '/api/me') data = null;
     else if(url==='/api/release')data=network.release;
     else if (url === '/api/engines') data = { chatEngines:['pi','codex'], engines: ['pi', 'codex', 'claude', 'cursor', 'grok'].map(id => ({ id, available: true, modelCatalog: Boolean(network.preparation)&&id==='codex' })) };
@@ -206,6 +210,44 @@ describe('idle connection recovery at the app-controller seam', () => {
     await tick(15000);window.dispatchEvent(new Event('focus'));await tick(1500);
     expect(app.sockets.at(-1),'stalled identity fetch must not block recovery forever').not.toBe(old);
     expect(location.pathname).toBe('/conversations/b');
+  });
+  it('keeps the page and scoped draft after a reconnect detects expired login',async()=>{
+    const app=await setup();
+    app.network.projects=[{id:'private-repository',name:'Private repository'}];
+    const socket=await app.select('b');
+    socket.receive({type:'history',sessionId:'b',entries:[{kind:'assistant',text:'Protected conversation text'}]});
+    await tick(150);expect(thread().textContent).toContain('Protected conversation text');
+    const projectSelect=document.querySelector<HTMLSelectElement>('#project-select')!;
+    const branch=document.querySelector<HTMLInputElement>('#start-branch')!;
+    const runner=document.querySelector<HTMLDialogElement>('#runners-dialog')!;
+    const password=document.querySelector<HTMLInputElement>('#runner-password')!;
+    expect(projectSelect.textContent).toContain('Private repository');
+    branch.value='private-branch';runner.setAttribute('open','');password.value='synthetic-secret';
+    draft('Unsent text before login expired');
+    const count=app.sockets.length;
+    app.network.authStatus=401;socket.close();socket.onclose?.({code:1006});
+    window.dispatchEvent(new Event('focus'));await tick();
+
+    const login=document.querySelector<HTMLAnchorElement>('#conn-banner a');
+    expect(login?.textContent).toBe('重新登录');
+    expect(login?.getAttribute('href')).toBe('/auth/login?returnTo=%2Fconversations%2Fb');
+    expect(location.pathname).toBe('/conversations/b');
+    expect(app.sockets).toHaveLength(count);
+    expect(thread().textContent).not.toContain('Protected conversation text');
+    expect(document.querySelectorAll('#session-list [data-session-id]')).toHaveLength(0);
+    expect(projectSelect.textContent).not.toContain('Private repository');
+    expect(branch.value).toBe('');
+    expect(runner.open).toBe(false);
+    expect(password.value).toBe('');
+    expect(prompt().disabled).toBe(true);
+    expect(prompt().value).toBe('');
+
+    app.network.authStatus=200;window.dispatchEvent(new Event('focus'));await tick();
+    expect(app.sockets).toHaveLength(count+1);
+    expect(prompt().disabled).toBe(false);
+    expect(prompt().value).toBe('Unsent text before login expired');
+    expect(document.querySelector('#conn-banner a')).toBeNull();
+    expect(allFrames.filter(f=>f.type==='prompt')).toHaveLength(0);
   });
   it('coalesces overlapping wake events while identity verification is pending',async()=>{
     const app=await setup();const socket=await app.select('a');socket.close();socket.onclose?.({code:1006});
@@ -908,6 +950,8 @@ it('isolates the new-task attachment draft and removes all account-owned drafts 
  expect(attachmentNames()).toEqual([]);draft('New draft');chooseAttachment('new.txt');await app.select('a');expect(attachmentNames()).toEqual(['a.txt']);
  document.querySelector<HTMLButtonElement>('#new-task')!.click();await tick();expect(attachmentNames()).toEqual(['new.txt']);expect(prompt().value).toBe('New draft');
  window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'identity:logout'}));await tick();expect(attachmentNames()).toEqual([]);
+ expect(document.querySelector('#session-list [data-session-id]')).toBeNull();
+ app.sockets.at(-1)!.receive({type:'sessions',sessions:app.conversations});await tick();
  await app.select('a');expect(attachmentNames()).toEqual([]);
 });
 it('clears both active and saved attachment drafts when authentication changes users',async()=>{
