@@ -12,19 +12,21 @@ import {CodexSessionFactory,CODEX_QUESTION_INSTRUCTION} from '../src/host/codex-
 import {ClaudeSession} from '../src/host/native/claude.js';
 it('adds one external pointer only to configured native sessions, preserving Codex instructions across rebind/resume',async()=>{
  const root=await mkdtemp(join(tmpdir(),'runner-native-')),log=join(root,'args.json'),manager=new RunnerManager(join(root,'runners'));
+ const baseline=hostSessionInstructions();
+ expect(baseline).toContain(environment);
  const instructions=async()=>hostSessionInstructions(await manager.instruction());
  const pi=new RpcPiSessionFactory({cwd:root,sessionDir:join(root,'sessions'),cliPath:resolve('test/fixtures/fake-pi-rpc.mjs'),env:{RUNNER_ARGS_LOG:log},instructions});
  const codex=new CodexSessionFactory({cwd:root,codexHome:join(root,'codex'),cliPath:process.execPath,commandArgs:[resolve('test/fixtures/fake-codex-app-server.mjs')],instructions,env:{RUNNER_ARGS_LOG:log,FAKE_DEVELOPER_INSTRUCTIONS:'Keep native guidance.'}});
  try{
-  let session=await pi.create({sessionId:randomUUID()});await session.getState();await session.stop();expect(JSON.parse(await readFile(log,'utf8'))).toContain(environment);
+  let session=await pi.create({sessionId:randomUUID()});await session.getState();await session.stop();expect(JSON.parse(await readFile(log,'utf8'))).toContain(baseline);
   const saved:any=await manager.handle({action:'save',runner:{name:'runner',host:'localhost',port:22,username:'test',platform:'windows',workdir:''}});
-  const pointer=await instructions();expect(pointer.split(environment)).toHaveLength(2);session=await pi.create({sessionId:randomUUID()});await session.getState();await session.stop();const args=JSON.parse(await readFile(log,'utf8'));expect(args.filter((a:string)=>a===pointer)).toHaveLength(1);expect(args[args.indexOf('--append-system-prompt')+1]).toBe(pointer);
+  const pointer=await instructions();expect(pointer).toBe(baseline+'\n'+await manager.instruction());session=await pi.create({sessionId:randomUUID()});await session.getState();await session.stop();const args=JSON.parse(await readFile(log,'utf8'));expect(args.filter((a:string)=>a===pointer)).toHaveLength(1);expect(args[args.indexOf('--append-system-prompt')+1]).toBe(pointer);
   const native=await codex.create({sessionId:'runner-test'});expect(JSON.parse(await readFile(log,'utf8')).developerInstructions).toBe('Keep native guidance.\n'+pointer+'\n'+CODEX_QUESTION_INSTRUCTION);
   await native.setContextPreset!('maximum');expect(JSON.parse(await readFile(log,'utf8')).developerInstructions).toBe('Keep native guidance.\n'+pointer+'\n'+CODEX_QUESTION_INSTRUCTION);await native.stop();
   const claude=new ClaudeSession({command:process.execPath,args:[resolve('test/fixtures/fake-claude.mjs')],env:{CLAUDE_CONFIG_DIR:join(root,'claude'),RUNNER_ARGS_LOG:log}},root,{state:'prepared',requestedId:randomUUID()},async()=>{},[],pointer);
   await claude.start();await claude.stop();expect(JSON.parse(await readFile(log,'utf8'))).toContain(pointer);
   await manager.handle({action:'delete',id:saved.runner.id});
-  const resumed=await codex.create({sessionId:'runner-test'});expect(JSON.parse(await readFile(log,'utf8')).developerInstructions).toBe('Keep native guidance.\n'+environment+'\n'+CODEX_QUESTION_INSTRUCTION);await resumed.stop();
+  const resumed=await codex.create({sessionId:'runner-test'});expect(JSON.parse(await readFile(log,'utf8')).developerInstructions).toBe('Keep native guidance.\n'+baseline+'\n'+CODEX_QUESTION_INSTRUCTION);await resumed.stop();
  }finally{await codex.close();await rm(root,{recursive:true,force:true});}
 });
 it('keeps real Pi Chat zero-system across turns/resume while Work retains its guidance and tools',async()=>{
