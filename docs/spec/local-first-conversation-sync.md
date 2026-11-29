@@ -174,10 +174,12 @@ receipts without prompt bodies. States are `accepted`, `delivering`, `running`,
 `settled`, `uncertain` and `cancelled`. Acceptance is committed before ACK; native
 execution is a separate step. A restart converts unfinished receipts to uncertain.
 On connection replacement or an ACK timeout, the Browser checks the original
-request ID through the authenticated receipt read. A matching native start event
-or a current-binding `running` / `settled` receipt clears the local recovery
-notice. Ambiguous, cancelled or unavailable receipts leave the draft available
-for manual recovery. Matching transcript text alone is insufficient evidence.
+request ID through the authenticated receipt read. A matching native start event,
+a current-binding `running` / `settled` receipt, or a matching `pending` /
+`sending` item in the current Host queue clears the local recovery notice.
+A failed queue row remains recoverable. Ambiguous, cancelled or unavailable
+receipts leave the draft available for manual recovery. Matching transcript
+text alone is insufficient evidence.
 Duplicate IDs are never replayed. The per-conversation receipt cap is 4,096 IDs
 or about 1 MiB; new acceptance is refused at capacity rather than evicting replay
 protection. Start another conversation when that explicit limit is reached.

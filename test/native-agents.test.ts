@@ -996,6 +996,34 @@ it.each(['running','settled','live','accepted','uncertain','foreign','old-bindin
  expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
 
+it.each(['pending','sending','failed'])('reconciles a lost acknowledgement against the exact Host queue row (%s)',async(status)=>{
+ const app=await setup(false,false,true,false,'own-coffee',undefined,false,'accepted');
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
+ const opened={type:'opened',sessionId:id,engine:'codex',state:{isStreaming:true},capabilities:{followUp:true}};
+ ws.receive(opened);ws.receive({type:'history',sessionId:id,entries:[]});
+ const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;
+ prompt.value='queued follow-up';prompt.dispatchEvent(new Event('input'));
+ document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ const requested=app.frames.find(f=>f.type==='prompt');
+ expect(requested.mode).toBe('follow_up');
+ window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:1'}));
+ await vi.advanceTimersByTimeAsync(50);
+ const next=app.sockets.at(-1);
+ next.receive(opened);next.receive({type:'history',sessionId:id,entries:[]});
+ await vi.advanceTimersByTimeAsync(500);
+ const thread=document.querySelector('#thread')!;
+ expect(thread.textContent).toContain('请求交付状态尚不确定');
+ const row={id:'queue-1',revision:1,text:'queued follow-up',imageCount:0,status};
+ next.receive({type:'queue_state',sessionId:id,items:[{...row,requestId:'another-request'}]});
+ expect(thread.textContent).toContain('请求交付状态尚不确定');
+ next.receive({type:'queue_state',sessionId:'another-task',items:[{...row,requestId:requested.requestId}]});
+ expect(thread.textContent).toContain('请求交付状态尚不确定');
+ next.receive({type:'queue_state',sessionId:id,items:[{...row,requestId:requested.requestId}]});
+ expect(thread.textContent?.includes('请求交付状态尚不确定')).toBe(status==='failed');
+ expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
+});
+
 it('rejects an oversized prompt before sending and keeps the composer draft',async()=>{
  const app=await setup();document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
