@@ -163,6 +163,15 @@ metadata locally; sidebar refresh, file-transfer grants and repository status
 refresh in the background. Slow or unavailable auxiliary HTTP reads must not
 leave a ready task labelled as creating or block its first message.
 
+Durable preparation follows the current authenticated selection across WebSocket
+replacement. If a status read fails temporarily, keep polling the same operation
+within the confirmation window. Capture the initial model and settings at
+submission. Keep the first message and its settings tied to the reserved task ID
+so they can be recovered as a draft when the user opens the task after an
+interruption. An uninterrupted selection can deliver the original first message
+after native history and the chosen settings are confirmed. Reopening a draft
+after leaving its selection requires a fresh Send action.
+
 The Browser waits at most 130 seconds for creation confirmation. If confirmation
 is unavailable, restore the first message and attachments to the composer, release
 the creating state, and retain the creation request ID for an explicit retry.

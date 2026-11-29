@@ -1,19 +1,29 @@
 const phases={accepted:'已接受',readiness:'检查 Agent',workspace:'准备工作目录','source-snapshot':'读取源对话','native-binding':'准备原生会话','summary-binding':'准备摘要会话',summary:'生成交接摘要','seed-binding':'准备目标会话',seed:'写入交接内容',settings:'恢复模型设置',cleanup:'清理准备资源',publication:'发布任务',completed:'准备完成',resume:'恢复准备'};
 export const preparationLabel=operation=>operation.status==='uncertain'?'结果未确认，资料已保留；请检查后再继续。'+(operation.error||''):operation.error||phases[operation.phase]||'准备中';
+const definitiveFailure=error=>error.status>=400&&error.status<500;
 /** A lost HTTP reply only permits reading the same identity, never another start. */
-export async function prepareTask(input,{request,active=()=>true,changed=()=>{},queryOnly=false}={}){
- const call=async value=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);try{return await request(value,{signal:controller.signal});}finally{clearTimeout(timer);}};
+export async function prepareTask(input,{request,active=()=>true,changed=()=>{},queryOnly=false,timeoutMs}={}){
+ const deadline=timeoutMs===undefined?Infinity:Date.now()+timeoutMs;
+ const call=async value=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(15000,deadline-Date.now()));try{return await request(value,{signal:controller.signal});}finally{clearTimeout(timer);}};
  let operation;
  if(!queryOnly){
   try{operation=await call({action:'preparation_start',...input});}
-  catch(error){if(error.status>=400&&error.status<500)throw error;operation=await call({action:'preparation_get',operationId:input.operationId});}
+  catch(error){if(definitiveFailure(error))throw error;}
  }
- while(active()){
-  operation??=await call({action:'preparation_get',operationId:input.operationId});changed(operation);
-  if(operation.status==='completed')return operation.task;
-  if(['failed','cancelled','uncertain'].includes(operation.status))throw Object.assign(Error(preparationLabel(operation)),{operation});
-  await new Promise(resolve=>setTimeout(resolve,750));operation=undefined;
+ while(active()&&Date.now()<deadline){
+  if(!operation){
+   try{operation=await call({action:'preparation_get',operationId:input.operationId});}
+   catch(error){if(timeoutMs===undefined||definitiveFailure(error))throw error;}
+  }
+  if(!active()||Date.now()>=deadline)break;
+  if(operation){
+   changed(operation);
+   if(operation.status==='completed')return operation.task;
+   if(['failed','cancelled','uncertain'].includes(operation.status))throw Object.assign(Error(preparationLabel(operation)),{operation});
+  }
+  await new Promise(resolve=>setTimeout(resolve,Math.min(750,Math.max(0,deadline-Date.now()))));operation=undefined;
  }
+ if(active()&&Date.now()>=deadline)throw Error('创建确认超时；首条消息已保留。重试会沿用同一任务，不会重复创建。');
  throw Error('已停止查看准备进度；后台操作保留，请重新打开核对');
 }
 

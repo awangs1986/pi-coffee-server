@@ -7,6 +7,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import {ConversationModels} from '../public/conversation-models.js';
 
 type Engine = 'pi' | 'codex' | 'claude' | 'cursor' | 'grok';
+type PreparationFixture = { ready: boolean; readFailures: number; reads: number };
 const capabilities = { stop: true, steer: true, followUp: true, tools: true, questions: true };
 const allFrames: any[] = [];
 const listeners: any[] = [];
@@ -29,7 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();
   history.replaceState(null,'','/');localStorage.clear(); sessionStorage.clear(); vi.resetModules(); allFrames.length = 0;
 });
-async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(network:{workspaceGate:Promise<void>|null;showGroups:boolean})=>{}) {
+async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(network:{workspaceGate:Promise<void>|null;showGroups:boolean;preparation:PreparationFixture|null})=>{}) {
   const originalAdd = EventTarget.prototype.addEventListener;
   vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type: string, listener: any, options: any) { listeners.push([this, type, listener, options]); originalAdd.call(this, type, listener, options); });
   document.documentElement.innerHTML = readFileSync('public/index.html', 'utf8');
@@ -39,7 +40,7 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
   const conversations = ['a', 'b', 'c'].map(id => ({ id, name: `Conversation ${id}`, engine, workspaceKind: engine === 'pi' ? 'chat' : 'work', createdAt: '2026-10-03T00:00:00Z' }));
   const syncReads: string[] = [];
   const syncStates = new Map<string, any>(conversations.map(c => [c.id, { revision: '1', runState: 'running', entries: [{ kind: 'assistant', id: c.id + '-answer', entityRevision: '1', text: 'SYNC-' + c.id }] }]));
-  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, deferred: new Map<string, (response: Response) => void>() };
+  const network = { projects:[] as any[], sidebar:{} as any, creationGate:null as Promise<void>|null, afterCreateGate:null as Promise<void>|null, preparation:null as PreparationFixture|null, creates:[] as any[], release:{webVersion:'0.12',hostVersion:'0.11',frontendVersion:'0.13',webBackendCommit:'a'.repeat(40),hostBackendCommit:'b'.repeat(40),frontendCommit:'c'.repeat(40)} as any,showGroups:true, authGate:null as Promise<void>|null, workspaceGate:null as Promise<void>|null, user: 'synthetic-local-first-user', custom: null as null | ((url: string) => any), hang: false, deferred: new Map<string, (response: Response) => void>() };
   const snapshot = (id: string) => { const state = syncStates.get(id)!; return { syncProtocol: 2, userScope:network.user, conversationId: id, sessionId: id, bindingEpoch: 'epoch-' + id, snapshotId: 'snapshot-' + id + '-' + state.revision, baseRevision: state.revision, headRevision: state.revision, olderCursor: state.olderCursor || null, sourceFreshness: 'current', lastSourceCheckAt:state.lastSourceCheckAt||'2026-10-03T00:00:00Z', runState: state.runState, entries: state.entries }; };
   const sockets: Socket[] = [];
   const transport={holdHandshake:false,replyPings:false};
@@ -58,8 +59,28 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
     if (url === '/auth/me') {await network.authGate;data = { auth: true, user: network.user };}
     else if (url === '/api/me') data = null;
     else if(url==='/api/release')data=network.release;
-    else if (url === '/api/engines') data = { chatEngines:['pi','codex'], engines: ['pi', 'codex', 'claude', 'cursor', 'grok'].map(id => ({ id, available: true })) };
+    else if (url === '/api/engines') data = { chatEngines:['pi','codex'], engines: ['pi', 'codex', 'claude', 'cursor', 'grok'].map(id => ({ id, available: true, modelCatalog: Boolean(network.preparation)&&id==='codex' })) };
     else if (url === '/api/workspace') {
+      if(network.preparation && ['preparation_start','preparation_get'].includes(body.action)){
+        const preparing=network.preparation;
+        if(body.action==='preparation_start')network.creates.push(body);
+        else {
+          preparing.reads++;
+          if(preparing.readFailures>0){
+            preparing.readFailures--;
+            return new Response(JSON.stringify({error:'Temporary workspace read failure'}),{status:503});
+          }
+        }
+        const request=network.creates.find(c=>c.operationId===body.operationId);
+        if(!request)return new Response(JSON.stringify({error:'Unknown preparation'}),{status:404});
+        const task={id:request.targetTaskId,engine:request.engine,workspaceKind:'project',creationState:'ready',createdAt:new Date().toISOString()};
+        if(preparing.ready){
+          const existing=conversations.find(c=>c.id===task.id);
+          if(existing)Object.assign(existing,task);else conversations.push(task);
+        }
+        data={operationId:body.operationId,status:preparing.ready?'completed':'running',phase:preparing.ready?'completed':'workspace',...(preparing.ready?{task}:{})};
+        return {ok:true,status:200,json:async()=>data};
+      }
       if(body.action==='conversation'){
         network.creates.push(body);
         if(network.creationGate)await new Promise<void>((resolve,reject)=>{const abort=()=>reject(new DOMException('Aborted','AbortError'));init?.signal?.addEventListener('abort',abort,{once:true});network.creationGate!.then(resolve,reject).finally(()=>init?.signal?.removeEventListener('abort',abort));});
@@ -67,7 +88,7 @@ async function setup(engine: Engine = 'codex', protocol: 1 | 2 = 1, beforeBoot=(
         return {ok:true,status:200,json:async()=>task};
       }
       if(network.creates.length)await network.afterCreateGate;
-      await network.workspaceGate;data = ['files', 'changes'].includes(body.action) ? { state: 'local', files: [] } : { projects: network.projects, conversations, sidebar: { showGroups:network.showGroups, assignments: {}, collapsed: [], ...network.sidebar }, capabilities: { chatWorkspaces: true } };}
+      await network.workspaceGate;data = ['files', 'changes'].includes(body.action) ? { state: 'local', files: [] } : { projects: network.projects, conversations, sidebar: { showGroups:network.showGroups, assignments: {}, collapsed: [], ...network.sidebar }, capabilities: { chatWorkspaces: true, ...(network.preparation?{taskPreparation:true}:{}) } };}
     // Unknown read-only sync is held, never mistaken for a valid empty snapshot.
     else if (String(url).includes('/api/conversations/')) {
       syncReads.push(String(url));
@@ -993,6 +1014,58 @@ it.each(['chat','project'])('opens a newly created Codex %s without waiting for 
  expect(allFrames.some(f=>f.type==='open'&&f.sessionId===id)).toBe(true);
  const socket=app.sockets.at(-1)!;socket.receive({type:'opened',engine:'codex',sessionId:id,state:{},capabilities:{...capabilities,models:true}});socket.receive({type:'history',sessionId:id,entries:[]});socket.receive({type:'models',sessionId:id,models:[{provider:'codex',id:'gpt-6.1-sol'}],current:{provider:'codex',id:'gpt-6.1-sol'},thinkingLevel:'medium',thinkingLevels:['medium'],context:{preset:'272k'}});await tick();
  expect(allFrames.filter(f=>f.type==='prompt').map(f=>f.text)).toEqual(['Keep this first instruction']);
+});
+
+it.each(['socket loss','status read failure','confirmation timeout'])('keeps the first message and chosen model through slow durable creation after %s',async interruption=>{
+ const preparation={ready:false,readFailures:interruption==='status read failure'?1:0,reads:0};
+ const app=await setup('codex',1,network=>{network.preparation=preparation;});
+ app.transport.replyPings=true;
+ document.querySelector<HTMLButtonElement>('#new-task')!.click();await tick();
+ const kind=document.querySelector<HTMLSelectElement>('#task-kind')!;
+ kind.value='project';kind.dispatchEvent(new Event('change'));
+ const engine=document.querySelector<HTMLSelectElement>('#task-engine')!;
+ engine.value='codex';engine.dispatchEvent(new Event('change'));
+ const project=document.querySelector<HTMLSelectElement>('#project-select')!;
+ project.add(new Option('Synthetic repository','project-1'));project.value='project-1';
+ const models=[{provider:'codex',id:'gpt-6.2-sol',thinkingLevels:['medium']},{provider:'codex',id:'gpt-6.2-astra',thinkingLevels:['medium']}];
+ const before=app.sockets.at(-1)!,catalog=allFrames.findLast(f=>f.type==='get_model_catalog');
+ before.receive({type:'model_catalog',requestId:catalog.requestId,engine:'codex',models,current:models[0],thinkingLevels:['medium'],thinkingLevel:'medium'});
+ const model=document.querySelector<HTMLSelectElement>('#model')!;
+ model.value='codex/gpt-6.2-astra';model.dispatchEvent(new Event('change'));
+ draft('hi');document.querySelector<HTMLFormElement>('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));await tick();
+ const id=app.network.creates[0].targetTaskId;
+ if(interruption==='socket loss'){before.close();before.onclose({code:1006});}
+ const timedOut=interruption==='confirmation timeout';
+ await tick(timedOut?130001:61000);
+ if(timedOut){
+   expect(prompt().value).toBe('hi');
+   const task={id,name:'Prepared task',engine:app.engine,workspaceKind:'project',creationState:'creating',
+     createdAt:new Date().toISOString(),preparationId:id,projectId:'project-1'};
+   app.conversations.push(task);
+   app.sockets.at(-1)!.receive({type:'sessions',sessions:app.conversations});await tick();
+   choose(id);await tick();
+ }
+ const after=app.sockets.at(-1)!;
+ if(interruption==='socket loss')expect(after).not.toBe(before);
+ expect(allFrames.some(f=>f.type==='prompt')).toBe(false);
+ preparation.ready=true;await tick(900);
+ expect(app.network.creates).toHaveLength(1);
+ expect(allFrames.findLast(f=>f.type==='open')).toMatchObject({sessionId:id});
+ after.receive({type:'opened',sessionId:id,engine:'codex',state:{},capabilities:{...capabilities,models:true}});
+ after.receive({type:'history',sessionId:id,entries:[]});
+ const modelChange=allFrames.findLast(f=>f.type==='set_model');
+ expect(modelChange).toMatchObject({provider:'codex',id:'gpt-6.2-astra'});
+ expect(allFrames.some(f=>f.type==='prompt')).toBe(false);
+ after.receive({type:'ack',operation:'set_model',requestId:modelChange.requestId});
+ const confirmation=allFrames.findLast(f=>f.type==='get_models');
+ after.receive({type:'models',sessionId:id,requestId:confirmation.requestId,models,current:models[1],thinkingLevels:['medium'],thinkingLevel:'medium',context:{preset:'272k'}});
+ await tick();
+ if(timedOut){
+   expect(prompt().value).toBe('hi');
+   expect(allFrames.some(f=>f.type==='prompt')).toBe(false);
+   document.querySelector<HTMLFormElement>('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ }
+ expect(allFrames.filter(f=>f.type==='prompt').map(f=>f.text)).toEqual(['hi']);
 });
 
 

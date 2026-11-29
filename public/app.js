@@ -70,7 +70,11 @@ import { compactionNotice, isContextError } from './context-status.js';
 let taskSelectionEpoch=0;
 let sshmeDraftId=null;
 let creationRequest = (()=>{try{return JSON.parse(sessionStorage.getItem('coffee.pending-creation'));}catch{return null;}})();
+let preparingCreation=null;
 function saveCreation(){if(creationRequest)sessionStorage.setItem('coffee.pending-creation',JSON.stringify(creationRequest));else sessionStorage.removeItem('coffee.pending-creation');}
+function selectedPreparation(){
+  return preparingCreation&&preparingCreation.user===currentUser&&preparingCreation.selection===taskSelectionEpoch?preparingCreation:null;
+}
 const THEME_KEY = 'pi-coffee.theme.v1';
 
 const $ = (selector) => document.querySelector(selector);
@@ -1725,7 +1729,7 @@ async function whoAmI(epoch, signal) {
     completionReads.setScope(currentUser);conversationRepository.setScope(currentUser);conversationModels.setScope(currentUser);
     if(currentUser)loginCoffee.play(currentUser);
     const key = currentUser ? ACTIVE_KEY_BASE + ':' + currentUser : ACTIVE_KEY_BASE;
-    if (key !== ACTIVE_KEY || activeId === null) { ACTIVE_KEY = key; activeId = navigation.initial(sessionStorage.getItem(ACTIVE_KEY) || localStorage.getItem(ACTIVE_KEY) || null); }
+    if (key !== ACTIVE_KEY || (activeId === null&&!selectedPreparation())) { ACTIVE_KEY = key; activeId = navigation.initial(sessionStorage.getItem(ACTIVE_KEY) || localStorage.getItem(ACTIVE_KEY) || null); }
     if(previousUser!==currentUser || previousId!==activeId){
       textDrafts.setScope(currentUser);
       if(!queuedPrompt){
@@ -1949,7 +1953,7 @@ function disconnectExecution() {
   abandonPendingSettings();clearHeartbeat();clearModelsSyncTimer();clearTimeout(reconnectTimer);abandonRenames();unconfirmedUiAnswers();abandonPromptDelivery();
   connectionEpoch++;
   if(socket){socket.onopen=socket.onmessage=socket.onclose=socket.onerror=null;socket.close();socket=null;}
-  opened=false;connected=false;historyReady=false;pendingOpenId=null;activeBindingEpoch=null;
+  opened=false;connected=false;historyReady=false;pendingOpenId=selectedPreparation()?.ready===false?'creating':null;activeBindingEpoch=null;
 }
 function connect() {
   disconnectExecution();
@@ -1968,7 +1972,7 @@ function connectSocket() {
   queuedRequests.clear();
   if (socket) { socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null; try { socket.close(); } catch { /* ignore */ } }
   opened = false;historyReady=false;
-  pendingOpenId = null;
+  pendingOpenId = selectedPreparation()?.ready===false?'creating':null;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(scheme + '//' + location.host + '/ws');
   socket = ws;
@@ -2002,7 +2006,8 @@ function socketDisconnected(ws,event) {
     abandonRenames();unconfirmedUiAnswers();
     abandonPromptDelivery(`连接断开（代码 ${event?.code ?? '未知'}）`);
     queuedRequests.clear();
-    restoreQueuedPrompt();abandonPendingSettings();
+    if(!selectedPreparation())restoreQueuedPrompt();
+    abandonPendingSettings();
     contextPending=null;
     opened = false;
     workspaceSync={...workspaceSync,state:'unknown',error:'VM 连接断开；显示上次已知值'};renderSyncState();renderProjectContext();
@@ -2020,12 +2025,19 @@ function restoreQueuedPrompt() {
   autoGrow();
   if(!opened){setStreaming(false);showThinking(false);}
 }
+function applyCreationSettings(settings,selectedEngine){
+  draftModel=settings.model;
+  thinkingToApply=['pi','codex','claude'].includes(selectedEngine)&&draftModel&&settings.thinking?
+    {level:settings.thinking,explicit:settings.thinkingExplicit}:null;
+  contextToApply=['pi','codex'].includes(selectedEngine)?settings.context:null;
+  speedToApply=selectedEngine==='codex'&&settings.speed==='fast'?settings.speed:null;
+}
 async function openSession(id) {
   if(!id)activeRecoveryGeneration=null;
   if(!connected){restoreQueuedPrompt();toast('等待 VM 连接就绪');return;}
   if (pendingOpenId) return;            // an open is already in flight on this socket
   if (opened) { connect(); return; }    // one socket owns one Session: start over
-  const isCurrent=captureSelection({task:false});
+  let isCurrent=captureSelection({task:false});
   if(!id && !workspaceState){await loadWorkspace();if(!isCurrent())return;if(!workspaceState){restoreQueuedPrompt();toast('工作区服务尚未就绪');return;}}
   const existing=workspaceState?.conversations.find(c=>c.id===id);
   if((!id && workspaceState) || existing?.creationState==='failed' || existing?.creationState==='creating') {
@@ -2033,16 +2045,33 @@ async function openSession(id) {
     const projectId=existing?.projectId || ui.projectSelect.value;
     if(workspaceKind==='project' && !projectId) {restoreQueuedPrompt();toast(forgeCapabilities().github ? '请先选择 Gitea 或 GitHub 仓库' : '请先选择 Gitea 项目');return;}
     const selectedEngine=existing?.engine || $("#task-engine").value;
+    const durable=workspaceState?.capabilities?.taskPreparation;
+    const queryOnly=Boolean(durable&&existing?.preparationId&&existing.preparationId===existing.id);
+    const savedSettings=queryOnly&&creationRequest?.id===existing.id&&creationRequest.owner===currentUser&&creationRequest.engine===selectedEngine
+      ? creationRequest.settings:null;
     const signature=JSON.stringify([currentUser,selectedEngine,workspaceKind,projectId,existing?.startBranch || ui.startBranch.value.trim()]);
     if(!creationRequest || creationRequest.signature!==signature)creationRequest={signature,id:existing?.id || sshmeDraftId || [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('')};
+    const settings=savedSettings??{model:draftModel?{provider:draftModel.provider,id:draftModel.id}:null,thinking:draftThinking,
+      thinkingExplicit:draftThinkingExplicit,context:draftContextPreset,speed:draftSpeed};
+    const preparation=durable?{id:creationRequest.id,user:currentUser,selection:taskSelectionEpoch,ready:false}:null;
+    if(preparation){
+      preparingCreation=preparation;
+      // HTTP preparation belongs to this selection and may outlive its socket.
+      isCurrent=()=>selectedPreparation()===preparation;
+      Object.assign(creationRequest,{owner:currentUser,engine:selectedEngine,settings});
+      if(queuedPrompt?.text){textDrafts.set(preparation.id,queuedPrompt.text);textDrafts.flush();}
+    }
     saveCreation();pendingOpenId='creating';refreshComposer();$('#create-task').disabled=true;$('#create-task').textContent='创建中…';
     try {
-      const c=workspaceState?.capabilities?.taskPreparation
-        ? await prepareTask({operationId:creationRequest.id,targetTaskId:creationRequest.id,kind:workspaceKind==='chat'?'create-chat':'create-work',engine:selectedEngine,...(workspaceKind==='project'?{projectId,branch:existing?.startBranch||ui.startBranch.value.trim()||undefined}:{})},{request:workspaceApi,active:isCurrent,changed:operation=>{$('#create-task').textContent=preparationLabel(operation);}})
+      const c=durable
+        ? await prepareTask({operationId:creationRequest.id,targetTaskId:creationRequest.id,kind:workspaceKind==='chat'?'create-chat':'create-work',engine:selectedEngine,...(workspaceKind==='project'?{projectId,branch:existing?.startBranch||ui.startBranch.value.trim()||undefined}:{})},{request:workspaceApi,active:isCurrent,changed:operation=>{$('#create-task').textContent=preparationLabel(operation);},queryOnly,timeoutMs:130000})
         : await prepareLegacyTask({action:'conversation',id:creationRequest.id,workspaceKind,engine:selectedEngine,...(workspaceKind==='project'?{projectId,branch:existing?.startBranch||ui.startBranch.value.trim()||undefined}:{})},workspaceApi);
       if(!isCurrent())return;
+      if(preparation&&c?.id!==preparation.id)throw Error('创建结果与原任务不一致，首条消息已保留');
       textDrafts.set(activeId,'');attachmentDrafts.delete(draftKey());
-      id=c.id;activeId=id;speedToApply=selectedEngine==='codex'&&draftSpeed==='fast'?draftSpeed:null;contextToApply=['pi','codex'].includes(selectedEngine)?draftContextPreset:null;thinkingToApply=['pi','codex','claude'].includes(selectedEngine)&&draftModel&&draftThinking?{level:draftThinking,explicit:draftThinkingExplicit}:null;rememberTask(id);creationRequest=null;saveCreation();workspaceSync=null;
+      id=c.id;activeId=id;rememberTask(id);workspaceSync=null;
+      if(preparation)preparation.ready=true;
+      else {applyCreationSettings(settings,selectedEngine);creationRequest=null;saveCreation();}
       rememberTextDraft();
       // The preparation coordinator has published a validated native binding.
       // Sidebar/file grants are independent and must never own first-message delivery.
@@ -2055,14 +2084,22 @@ async function openSession(id) {
       restoreQueuedPrompt();
       void loadWorkspace();return;
     }
-    finally{if(isCurrent()){refreshComposer();$('#create-task').disabled=false;$('#create-task').textContent='创建任务 / 重试';}}
+    finally{if(isCurrent()){
+      if(preparation&&!preparation.ready)preparingCreation=null;
+      refreshComposer();$('#create-task').disabled=false;$('#create-task').textContent='创建任务 / 重试';
+    }}
   }
   if(!isCurrent())return;
+  if(!connected){pendingOpenId=null;return;}
   pendingOpenId = id || 'new';
   const frame = { v: 1, type: 'open', nativeProtocol:1, recentHistory:true, displayMode, ...(preferDurableSync?{syncProtocol:2}:{}) };
   if (id) frame.sessionId = id;
-  if (!send(frame)) { pendingOpenId = null; restoreQueuedPrompt(); return; }
-  if (id && !queuedPrompt) {
+  if (!send(frame)) {
+    pendingOpenId=null;
+    if(selectedPreparation())forceReconnect('未能打开新任务');else restoreQueuedPrompt();
+    return;
+  }
+  if (id) {
     const ws=socket, selection=taskSelectionEpoch, user=currentUser;
     clearTimeout(openHistoryTimer);
     openHistoryTimer=setTimeout(()=>{
@@ -2124,6 +2161,11 @@ function handleFrame(frame, ws) {
       opened = true;
       pendingOpenId = null;
       activeId = frame.sessionId;
+      if(creationRequest?.id===activeId&&creationRequest.owner===currentUser&&creationRequest.engine===engine&&creationRequest.settings){
+        applyCreationSettings(creationRequest.settings,engine);
+        creationRequest=null;saveCreation();
+      }
+      if(selectedPreparation()?.id===activeId)preparingCreation=null;
       activeRecoveryGeneration=frame.recoveryGeneration||null;
       if(activeRecoveryGeneration){restoreQueuedPrompt();abandonPromptDelivery('任务已恢复；旧请求只保留为草稿，请核查历史后重新明确发送');}
       void mishuControls?.refresh().then(refreshComposer);
@@ -3613,6 +3655,7 @@ function applyConversationSelection(id) {
   }
   closeMenu();sshmeDraftId=null;
   saveVisiblePosition();saveComposerDraft();disconnectExecution();
+  preparingCreation=null;
   skillPanel.close();resetSlashCommands();skillReloadScope=null;
   setSearchOpen(false);closeTaskDetails();setWorkspaceOpen(false);closeDiffDialog();clearExtensionUi();
   taskSelectionEpoch++;modelsRequestEpoch++;closeMishuPanels();closeAgentMenu();
