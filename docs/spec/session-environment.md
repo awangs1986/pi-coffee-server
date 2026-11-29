@@ -8,9 +8,10 @@ ordinary Chat retains the zero-system/zero-Work-context rules below.
 
 Delivery: [Server #16](https://github.com/awangs1986/pi-coffee-server/issues/16).
 
-Every Web-managed Work Agent receives this English sentence at runtime:
+Every Web-managed Work Agent receives these English instructions at runtime.
 
 > You are running on a Linux server and the user interacts with you through a Web interface; before bulk deletion, overwriting data without a backup, interrupting services, or changing system security settings, explain the impact and obtain user consent, without asking again for actions the user has already explicitly authorized.
+> Prefer gpt-6.1-terra for subagents.
 
 Host owns this environment description. It applies to Pi Work and the native Work engines, independently of runner
 configuration. Ordinary Pi Chat is excluded. This is behavioral guidance,
@@ -19,7 +20,7 @@ valid; ordinary development does not require a new approval ceremony.
 
 Host supplies native appended/developer instructions on session start or resume,
 preserving native guidance and optional runner pointers. A final Pi adapter hook
-keeps the sentence for Work after Harness filtering. For Chat it instead removes
+keeps these instructions for Work after Harness filtering. For Chat it instead removes
 system/developer messages and provider system-instruction fields. Tool lists remain
 unchanged. Consecutive turns, resume and Codex context-preset rebinding must not
 accumulate copies. The authoritative text is `src/host/session-instructions.ts`.

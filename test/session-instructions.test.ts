@@ -4,7 +4,9 @@ import {withHostEnvironment,withoutSystemContext} from '../src/host/pi-environme
 
 it('keeps one copy of the environment and delivery instructions with optional runner guidance',()=>{
  expect(hostSessionInstructions()).toBe(instruction+'\n'+FILE_DELIVERY_INSTRUCTION);
- expect(hostSessionInstructions(hostSessionInstructions('Runner guidance.'))).toBe(instruction+'\n'+FILE_DELIVERY_INSTRUCTION+'\nRunner guidance.');
+ const resumed=hostSessionInstructions(hostSessionInstructions('Runner guidance.'));
+ expect(resumed).toBe(instruction+'\n'+FILE_DELIVERY_INSTRUCTION+'\nRunner guidance.');
+ expect(resumed.split('Prefer gpt-6.1-terra for subagents.')).toHaveLength(2);
 });
 
 it.each([

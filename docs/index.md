@@ -273,6 +273,8 @@ Latest-history selection regression and acceptance: [2026-10-04 evidence](review
 
 - Ordinary Chat zero-system and no automatic runner guidance: [current boundary](spec/session-environment.md#chat-zero-system-boundary--2026-10-05), [Server #60](https://github.com/awangs1986/pi-coffee-server/issues/60). Explicitly enabled MISHU remains independently scoped.
 
+- [Work Agent environment instructions](spec/session-environment.md) include a preference for GPT-6.1 Terra when using subagents.
+
 - Reviewed keepalive and compact UI integration: [connection recovery contract](spec/conversation-switching.md#connection-recovery-2026-10-08), [Server #103](https://github.com/awangs1986/pi-coffee-server/issues/103). Unrestricted Codex defaults and LAN transfer remain unchanged; source integration is separate from service activation.
 - [MISHU candidate task briefs](spec/mishu.md#candidate-task-briefs-69-not-a-production-activation): versioned scoped registration, correction and stop; explicit existing Pi observation is described below.
 
