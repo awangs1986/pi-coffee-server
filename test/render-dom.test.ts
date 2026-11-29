@@ -54,6 +54,15 @@ describe('renderMarkdown', () => {
     expect(btn).not.toBeNull();
     expect(div.querySelector('.codeblock-lang')?.textContent).toBe('js');
   });
+
+  it.each(['', 'powershell'])('preserves at signs and renders the rest of the answer (%s)', language => {
+    const code = 'user@example.test\n$options = @{ Mode = "fast" }\n@values';
+    const answer = document.createElement('div');
+    answer.innerHTML = renderMarkdown(['**Before**', '', '```' + language, code, '```', '', '**After**'].join('\n'));
+    expect(answer.querySelector('pre code')?.textContent).toBe(code);
+    expect(answer.querySelector('[data-copy]')).not.toBeNull();
+    expect([...answer.querySelectorAll('strong')].map(node => node.textContent)).toEqual(['Before', 'After']);
+  });
 });
 
 describe('installCopyHandlers', () => {

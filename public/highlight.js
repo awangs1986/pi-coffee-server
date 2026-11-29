@@ -79,7 +79,7 @@ export function highlight(code, lang) {
       continue;
     }
     if (/[A-Za-z_$@]/.test(ch)) {
-      let j = i;
+      let j = i + 1;
       while (j < n && /[\w$-]/.test(code[j])) j++;
       const word = code.slice(i, j);
       const next = code.slice(j).match(/^\s*\(/);

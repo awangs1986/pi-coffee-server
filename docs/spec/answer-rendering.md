@@ -52,6 +52,10 @@ When authoritative data arrives, restore actions on the corresponding answer.
 Scope asynchronous results to the account, Conversation, binding and view
 generation. Discard stale reads on a switch, reset or logout.
 
+Code highlighting preserves every character in fenced blocks for copying.
+An at sign in a code block, including a PowerShell literal or an address,
+must allow the rest of the answer to render.
+
 Keep the [text and scheduling budgets](local-first-conversation-sync.md#display-and-resource-budgets).
 Streaming and large replies can use bounded text. Crossing the 8 KiB text
 boundary, including a link split between text pages, must leave a verified
