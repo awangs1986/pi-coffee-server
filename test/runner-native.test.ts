@@ -37,7 +37,7 @@ it('keeps real Pi Chat zero-system across turns/resume while Work retains its gu
  await new Promise<void>(r=>provider.listen(0,'127.0.0.1',r));
  await writeFile(join(agent,'models.json'),JSON.stringify({providers:{fixture:{baseUrl:`http://127.0.0.1:${(provider.address() as any).port}/v1`,api:'openai-completions',apiKey:'synthetic',models:[{id:'fixture',name:'fixture',reasoning:false,input:['text'],contextWindow:128000,maxTokens:2048}]}}}));
  await writeFile(join(agent,'settings.json'),JSON.stringify({compaction:{enabled:false},retry:{enabled:false}}));
- const pointer=`For remote execution or testing, read the runner configuration at ${join(root,'runners.json')}.`;
+ const pointer=`Read ${join(root,'runners.json')} only when the current request requires remote execution or testing. Do not run tests on this Linux host.`;
  try{
   for(const mode of ['work','chat','chat-mishu']){
    const base=mode==='work'?0:mode==='chat'?3:6;
@@ -49,7 +49,7 @@ it('keeps real Pi Chat zero-system across turns/resume while Work retains its gu
   }
   for(const request of requests.slice(0,3)){const system=request.messages.filter((m:any)=>['system','developer'].includes(m.role)).map((m:any)=>m.content).join('\n');expect(system.split(environment)).toHaveLength(2);}
   for(const request of requests.slice(0,3)){expect(JSON.stringify(request.messages.filter((m:any)=>m.role==='user'))).toContain(pointer);expect(JSON.stringify(request)).not.toContain('SSHME');}
-  for(const request of requests.slice(3,6)){expect(request.messages.filter((m:any)=>['system','developer'].includes(m.role))).toEqual([]);expect(JSON.stringify(request)).not.toMatch(/runner configuration|Linux server/);expect(request.tools.map((t:any)=>t.function.name).sort()).toEqual(['bash','edit','read','write']);}
-  for(const request of requests.slice(6)){expect(request.messages.filter((m:any)=>['system','developer'].includes(m.role))).toEqual([]);expect(request.tools.map((t:any)=>t.function.name)).toContain('mishu');expect(request.tools.map((t:any)=>t.function.name)).toContain('peer_conversation');expect(JSON.stringify(request.messages)).not.toMatch(/runner configuration|Linux server/);}
+  for(const request of requests.slice(3,6)){expect(request.messages.filter((m:any)=>['system','developer'].includes(m.role))).toEqual([]);expect(JSON.stringify(request)).not.toMatch(/runners\.json|Linux server/);expect(request.tools.map((t:any)=>t.function.name).sort()).toEqual(['bash','edit','read','write']);}
+  for(const request of requests.slice(6)){expect(request.messages.filter((m:any)=>['system','developer'].includes(m.role))).toEqual([]);expect(request.tools.map((t:any)=>t.function.name)).toContain('mishu');expect(request.tools.map((t:any)=>t.function.name)).toContain('peer_conversation');expect(JSON.stringify(request.messages)).not.toMatch(/runners\.json|Linux server/);}
  }finally{provider.closeAllConnections();await new Promise<void>(r=>provider.close(()=>r()));await rm(root,{recursive:true,force:true});}
 },30000);

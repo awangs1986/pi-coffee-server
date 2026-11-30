@@ -36,7 +36,7 @@ export class RunnerManager {
   let manager=this.conversations.get(id);if(!manager){manager=new RunnerManager(join(this.root,'conversations',id),'sshme');this.conversations.set(id,manager);}return manager;
  }
  private testingInstruction():string {
-  return `For remote execution or testing, read the runner configuration at ${this.configPath}. Do not run tests on this Linux host.`;
+  return `Read ${this.configPath} only when the current request requires remote execution or testing. Do not run tests on this Linux host.`;
  }
  async guidance():Promise<{revision:string;text?:string}>{return this.serial(async()=>{
   if(this.purpose!=='testing')return {revision:'none'};
