@@ -824,7 +824,18 @@ for(const mode of ['late','disabled','busy','revoked','restart-queued','restart-
   if(mode==='busy'||mode==='revoked'||mode==='restart-queued'||mode==='restart-uncertain'||mode==='disable-queued'){
    await expect.poll(()=>src.frames.some(f=>f.type==='queue_state'&&f.items.some((q:any)=>q.readOnly&&q.text==='MISHU 汇报：Late synthetic task')),{timeout:10000}).toBe(true);expect(requests).toHaveLength(2);
    const row=src.frames.filter(f=>f.type==='queue_state').at(-1).items[0];expect(JSON.stringify(row)).not.toContain('processingId');expect(row.text).not.toContain('/mishu-report');
-   if(mode==='disable-queued'){expect((await req({action:'disable'})).status).toBe(200);finishForeground();await expect.poll(()=>src.frames.some(f=>f.event?.type==='agent_settled'),{timeout:10000}).toBe(true);await setupThroughChat(app,source.id,target.id,true);expect((await(await req({...base,operation:'get',taskId:brief.taskId})).json()).task.obligation.state).toBe('cancelled');await new Promise(r=>setTimeout(r,300));expect(requests).toHaveLength(2);return;}
+   if(mode==='disable-queued'){
+    expect((await req({action:'disable'})).status).toBe(200);
+    // The notifications command already settled earlier on this socket.
+    const foregroundOffset=src.frames.length;
+    finishForeground();
+    await expect.poll(()=>src.frames.slice(foregroundOffset).some(f=>f.event?.type==='agent_settled'),{timeout:10000}).toBe(true);
+    await setupThroughChat(app,source.id,target.id,true);
+    expect((await(await req({...base,operation:'get',taskId:brief.taskId})).json()).task.obligation.state).toBe('cancelled');
+    await new Promise(r=>setTimeout(r,300));
+    expect(requests).toHaveLength(2);
+    return;
+   }
    if(mode==='revoked'){src.ws.send(JSON.stringify({v:1,type:'queue_action',requestId:'stop-notification',id:row.id,revision:row.revision,action:'cancel'}));await expect.poll(async()=>(await(await req({...base,operation:'get',taskId:brief.taskId})).json()).task.workState,{timeout:10000}).toBe('stopped');}
    if(mode==='restart-queued'||mode==='restart-uncertain'){
     for(const s of sockets)s.close();await app.host.close();hosts.splice(hosts.indexOf(app.host),1);
