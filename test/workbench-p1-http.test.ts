@@ -60,14 +60,23 @@ it('persists new files under the native answer identity and hides attachments, o
   const token = transfer.issueToken('alice-fixture',root,task.id,stores.alice);
   await writeFile(join(task.cwd, 'old.html'), '<p>old</p>');
   await writeFile(join(root, 'unrelated.html'), '<p>other</p>');
+  const standalone = '<!doctype html>\n<html lang="zh"><title>Fixture</title><p>Download fixture</p></html>';
   let emit = (_event: unknown) => {};
   const factory = { list: async () => [], delete: async () => false, create: async () => ({
     onEvent: (listener: (value: unknown) => void) => { emit = listener; return () => {}; },
     getState: async () => ({isStreaming: false, messageCount: 0}),
     getHistory: async () => ({entries: [], leafId: null}),
     stop: async () => {},
-    prompt: async () => {
+    prompt: async (text: string) => {
       emit({type:'agent_start'});
+      if (text !== 'create result') {
+        const existing = text === '给我下载已有网页';
+        const answer = existing ? '文件在 old.html，另外两个路径是 other.html 和 ../attachments/input.pdf。'
+          : '网页如下。\n\n```html\n'+standalone+'\n```';
+        emit({type:'message_end',message:{role:'assistant',timestamp:existing?124:125,content:[{type:'text',text:answer}]}});
+        emit({type:'agent_settled'});
+        return;
+      }
       await mkdir(join(task.cwd, 'output'));
       await writeFile(join(task.cwd, 'output', 'report.html'), '<p>report</p>');
       await writeFile(join(task.taskRoot!, 'artifacts', 'report.docx'), 'doc fixture');
@@ -118,6 +127,20 @@ it('persists new files under the native answer identity and hides attachments, o
   expect((await fetch(download)).status).toBe(409);
   expect(await (await get(host,'alice','pi-message:456')).json()).toEqual({deliveries:[]});
   expect((await get(host,'bob')).status).toBe(404);
+  ws.send(JSON.stringify({v:1,type:'prompt',requestId:'download-existing',text:'给我下载已有网页'}));
+  await vi.waitFor(async () => expect((await (await get(host,'alice','pi-message:124')).json()).deliveries[0]?.files)
+    .toEqual([{path:'old.html', available:true, version:expect.stringMatching(/^[a-f0-9]{64}$/)}]));
+  ws.send(JSON.stringify({v:1,type:'prompt',requestId:'download-standalone',text:'把页面给我下载'}));
+  const saved = await vi.waitFor(async () => {
+    const [row] = (await (await get(host,'alice','pi-message:125')).json()).deliveries;
+    expect(row?.files).toEqual([{
+      path:expect.stringMatching(/^\.\.\/artifacts\/answer-[a-f0-9]+\.html$/), available:true, version:expect.stringMatching(/^[a-f0-9]{64}$/),
+    }]);
+    return row.files[0];
+  });
+  download.searchParams.set('path',saved.path);
+  download.searchParams.set('version',saved.version);
+  expect(await (await fetch(download)).text()).toBe(standalone+'\n');
   ws.terminate();
   await host.close();
   await rm(join(task.cwd,'output','report.html'));

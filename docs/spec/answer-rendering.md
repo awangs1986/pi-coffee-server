@@ -43,6 +43,15 @@ deliveries use the same file identity and preview capabilities. Each list
 retains its own membership rules. An input attachment or unchanged workspace
 file can be linked explicitly without becoming an output of this turn.
 
+A completed Pi Chat or Work answer can identify an existing deliverable with
+a plain task-relative filename or path in its prose. The Host verifies that
+exact path within the task before attaching a versioned download. Named files
+take priority within the existing download limit. Fenced code examples, input
+attachments, private files and symlink aliases are excluded from this lookup.
+If the completed reply supplies one complete fenced HTML document and has no
+task files to deliver, the Host saves the HTML under the task's artifacts and
+attaches its download to that reply. Chat uses its existing prompt policy.
+
 ## One rendering path for authoritative answers
 
 Live completion, reconnect, recent and older pages, and compatibility history
@@ -85,8 +94,8 @@ same authorized file resolve to one reference. Preserve existing external
 link behavior and task-authorized legacy links.
 
 Work environment guidance asks the Agent to save deliverables in the task
-workspace or `../artifacts/` before linking them. Chat retains its existing
-prompt policy. The shared live/history renderer keeps an authored path outside
+workspace or `../artifacts/` and provide a clickable Markdown download link.
+The shared live/history renderer keeps an authored path outside
 the task inert and labels it as unpublished. This applies to absolute paths,
 escaped paths, traversal outside task roots and sandbox-style local references.
 A verified file published to the answer retains its separate download action.
