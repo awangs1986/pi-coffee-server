@@ -46,13 +46,14 @@ it.each(['native-fork','handoff-fork'] as const)('retains complete evidence beyo
  for(let i=0;i<34;i++)native.turns.push({id:'large-turn-'+i,status:'completed',startedAt:1,items:[{id:'large-output-'+i,type:'commandExecution',command:'fixture',status:'completed',exitCode:0,aggregatedOutput:'x'.repeat(1024*1024)+'-evidence-tail-'+i}]});
  await writeFile(store,JSON.stringify(threads));
  const accepted=await call({action:'preparation_start',kind,operationId:'large-fork',sourceId:source.id,targetTaskId:'large-fork',acceptDrift:true});expect(accepted.status).toBe(202);
- await expect.poll(async()=>{const result=(await call({action:'preparation_get',operationId:'large-fork'})).body;return result.error??result.status;},{timeout:20000}).toBe('completed');
+ // The fixture writes and rereads 34 MiB of exact evidence on the runner's disk.
+ await expect.poll(async()=>{const result=(await call({action:'preparation_get',operationId:'large-fork'})).body;return result.error??result.status;},{timeout:45000}).toBe('completed');
  const evidence=JSON.parse(await readFile(join(root,'tasks','large-fork','fork','source-history.json'),'utf8'));
  expect(evidence.entries.filter((entry:any)=>entry.id.startsWith('large-output-'))).toHaveLength(34);
  expect(evidence.entries.find((entry:any)=>entry.id==='large-output-33').result).toBe('x'.repeat(1024*1024)+'-evidence-tail-33');
  expect((await stat(join(root,'tasks','large-fork','fork','source-history.json'))).size).toBeGreaterThan(32*1024*1024);
  const original=JSON.parse(await readFile(store,'utf8'))[source.nativeBinding.id];expect(original.turns).toEqual(native.turns);
-},30000);
+},60000);
 it.each([
  {name:'total evidence ceiling',turns:260,bytesPerTurn:1024*1024,error:/256 MiB evidence budget/},
  {name:'an active tool on a later page',turns:21,bytesPerTurn:1,activeIndex:20,error:/Source tool work is active/},
