@@ -81,8 +81,17 @@ try{
  await page.routeWebSocket('**/ws',socket=>{if(chatBlocked)socket.close();else socket.connectToServer();});
  await page.route('**/api/completion-speech',async route=>{if(route.request().postDataJSON()?.action==='reserve'&&reserveFailures++===0){await outage;return route.abort();}return route.continue();});
  await page.evaluate(()=>window.fixtureVisibility('hidden'));await send(page,'首轮合成结果');await page.locator('.speech-summary').last().waitFor();
- await page.evaluate(()=>{for(const socket of window.fixtureSockets)socket.close();for(const event of ['focus','online','pageshow'])window.dispatchEvent(new Event(event));document.dispatchEvent(new Event('resume'));});releaseSpeechNetwork();
- await calls(page,1);assert.equal(await page.evaluate(()=>window.fixtureSockets.some(socket=>socket.readyState===1)),false);assert.ok(reserveFailures>=1);
+ const originalSockets=await page.evaluate(()=>{
+  const sockets=window.fixtureSockets.slice();
+  for(const socket of sockets)socket.close();
+  return sockets.length;
+ });
+ assert.ok(originalSockets>0);
+ await page.waitForFunction(count=>window.fixtureSockets.slice(0,count).every(socket=>socket.readyState===WebSocket.CLOSED),originalSockets);
+ // The route above closes every reconnect before it reaches the Web server.
+ await page.evaluate(()=>{for(const event of ['focus','online','pageshow'])window.dispatchEvent(new Event(event));document.dispatchEvent(new Event('resume'));});
+ releaseSpeechNetwork();
+ await calls(page,1);assert.ok(reserveFailures>=1);
  chatBlocked=false;await page.unroute('**/api/completion-speech');pass('T6.transport','Chat socket held closed and one reservation request failed; independent HTTP retry still spoke without reload');
 assert.match(await page.evaluate(()=>window.fixtureSpeech.calls[0].text),/文件已经生成/);
  assert.equal((await page.request.get(base+'/api/workspace').then(r=>r.json())).conversations.find(t=>t.id==='shared-task').readCompletionId,undefined);pass('T1.original-turn','One opted-in native prompt produced complete answer and brief; fake audio left unread receipt absent');

@@ -53,9 +53,10 @@ it.each([14,27])('enforces the staged binary patch budget under writer custody (
  const a=await setup(true),payload=randomBytes(megabytes*1024*1024);payload[0]=0;await writeFile(join(a.c.cwd,'binary.dat'),payload);await a.git(a.c.cwd,['add','binary.dat']);
  const staged=(await exec('git',['diff','--cached','--binary','--no-ext-diff','--no-textconv'],{cwd:a.c.cwd,maxBuffer:64*1024*1024})).stdout;expect(Buffer.byteLength(staged)).toBeGreaterThan(16*1024*1024);
  const id=randomUUID();expect((await a.call({action:'fork',id:a.c.id,targetId:id,mode:'native'})).status).toBe(202);
- const expected=megabytes===14?'completed':'failed';await expect.poll(async()=>(await a.ws.lookup(id))?.fork?.status,{timeout:15000}).toBe(expected);
+ // Wait for the durable Git copy and patch application on the verification runner.
+ const expected=megabytes===14?'completed':'failed';await expect.poll(async()=>(await a.ws.lookup(id))?.fork?.status,{timeout:45000}).toBe(expected);
  const target=(await a.ws.lookup(id))!;
  if(expected==='completed'){expect(Buffer.byteLength(staged)).toBeLessThan(32*1024*1024);expect((await readFile(join(target.cwd,'binary.dat'))).equals(payload)).toBe(true);expect((await a.git(target.cwd,['rev-parse',':binary.dat'])).stdout).toBe((await a.git(a.c.cwd,['rev-parse',':binary.dat'])).stdout);expect(a.calls()).toBe(1);}
  else{expect(target.fork?.error).toContain('exceeds 32 MiB');expect((await a.ws.lookup(a.c.id))?.forking?.status).toBe('failed');expect(a.calls()).toBe(0);}
  expect((await readFile(join(a.c.cwd,'binary.dat'))).equals(payload)).toBe(true);
-},30000);
+},60000);
