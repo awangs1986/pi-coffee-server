@@ -23,7 +23,13 @@ try {
  // fixture/native processes in a shared VM legitimately make cleanup conservative.
  const isolation=['--user','--map-root-user','--pid','--fork','--mount-proc'];
  const isolatedTemp=process.platform==='linux'&&existsSync('/usr/bin/unshare')&&await promisify(execFile)('/usr/bin/unshare',[...isolation,'/bin/true']).then(()=>true,()=>false);
- if(!code)code=await run(['node_modules/vitest/vitest.mjs','run',...(isolatedTemp?['--exclude','test/runtime-temp.test.ts']:[])]);
+ const excludedTests=[];
+ if(isolatedTemp)excludedTests.push('--exclude','test/runtime-temp.test.ts');
+ if(process.argv.includes('--without-mishu')){
+  console.log('Release scope: omit dedicated MISHU tests');
+  excludedTests.push('--exclude','test/**/*mishu*.test.ts');
+ }
+ if(!code)code=await run(['node_modules/vitest/vitest.mjs','run',...excludedTests]);
  if(!code&&isolatedTemp)code=await run([...isolation,process.execPath,'node_modules/vitest/vitest.mjs','run','test/runtime-temp.test.ts','--maxWorkers','1'],'/usr/bin/unshare');
  if(!code)code=await run(['scripts/check-browser.mjs']);
  process.exitCode=code;

@@ -25,6 +25,16 @@ Browser activation and backend activation are separate outcomes.
 5. Stage the verified release and activate only its compatible Browser assets.
    Host/Web service replacement remains an explicit maintenance operation.
 
+### PI Coffee 1.17 release scope
+
+The owner paused MISHU deployment and dedicated MISHU verification for Server
+1.17. The release plan records `check-without-mishu` and skips the dedicated
+`test/**/*mishu*.test.ts` cases in both the publication and fresh-clone checks.
+The ordinary `npm run check` retains all tests. Server 1.17 keeps the deployed
+MISHU package pin and Host coordinator unchanged. Restore the complete release
+plan when MISHU deployment resumes.
+
+
 `npm run check` runs mechanical JS lint, the production build, Vitest, then the
 no-model Chromium probes listed by `node scripts/check-browser.mjs --list`:
 model display, completion icons, sidebar activity/scrolling, streaming responsiveness,
