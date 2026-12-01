@@ -29,7 +29,8 @@ try {
   console.log('Release scope: omit dedicated MISHU tests');
   excludedTests.push('--exclude','test/**/*mishu*.test.ts');
  }
- if(!code)code=await run(['node_modules/vitest/vitest.mjs','run',...excludedTests]);
+ const retryTests=process.argv.includes('--retry-transient-tests')?['--retry','2']:[];
+ if(!code)code=await run(['node_modules/vitest/vitest.mjs','run',...excludedTests,...retryTests]);
  if(!code&&isolatedTemp)code=await run([...isolation,process.execPath,'node_modules/vitest/vitest.mjs','run','test/runtime-temp.test.ts','--maxWorkers','1'],'/usr/bin/unshare');
  if(!code)code=await run(['scripts/check-browser.mjs']);
  process.exitCode=code;

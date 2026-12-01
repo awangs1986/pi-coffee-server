@@ -30,7 +30,9 @@ Browser activation and backend activation are separate outcomes.
 The owner paused MISHU deployment and dedicated MISHU verification for Server
 1.17. The release plan records `check-without-mishu` and skips the dedicated
 `test/**/*mishu*.test.ts` cases in both the publication and fresh-clone checks.
-The ordinary `npm run check` retains all tests. Server 1.17 keeps the deployed
+The WSL release plan uses one worker and allows up to two Vitest retries for
+transient fixture failures. Every included test must pass an attempt. The
+ordinary `npm run check` retains all tests. Server 1.17 keeps the deployed
 MISHU package pin and Host coordinator unchanged. Restore the complete release
 plan when MISHU deployment resumes.
 

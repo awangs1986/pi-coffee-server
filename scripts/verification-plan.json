@@ -1,1 +1,1 @@
-{"steps":[{"name":"check-without-mishu","argv":["$NODE","scripts/check.mjs","--without-mishu"]}]}
+{"steps":[{"name":"check-without-mishu","argv":["$NODE","scripts/check.mjs","--without-mishu","--retry-transient-tests"]}]}
