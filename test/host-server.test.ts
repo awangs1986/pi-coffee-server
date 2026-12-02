@@ -121,6 +121,7 @@ class FakePiSession implements PiSession {
     this.stopped = true;
   }
 
+  emitRetry(event:unknown):void { this.emit(event); }
   private emit(event: unknown): void {
     for (const listener of this.listeners) listener(event);
   }
@@ -645,6 +646,28 @@ describe("Host WebSocket seam", () => {
       expect(history.completionId).toBe(completed.completionId);
       expect(history.entries).toContainEqual(expect.objectContaining({kind:'assistant',text:'echo: completed-during-read'}));
     }finally{release();spy.mockRestore();socket?.close();await server?.close();server=undefined;rmSync(root,{recursive:true,force:true});}
+  });
+
+  it('forwards and restores redacted retry details after Host restart',async()=>{
+    const root=mkdtempSync(join(tmpdir(),'coffee-retry-host-')),factory=new FakeFactory(),workspaceRoot=join(root,'projects');
+    const ws=new Workspaces(workspaceRoot);const conversation=await ws.createChatConversation('retry');
+    const start=async(workspaces:Workspaces)=>{server=new HostServer({port:0,host:'127.0.0.1',factory,workspaces});await server.start();};
+    let socket:WebSocket|undefined;
+    try {
+      await start(ws);socket=await connect(server!.address().port);let frames=new FrameQueue(socket);
+      socket.send(encodeFrame({v:1,type:'open',sessionId:conversation.id}));await frames.next();await frames.next();
+      factory.sessions.get(conversation.id)!.emitRetry({type:'auto_retry_start',attempt:1,maxAttempts:3,errorMessage:'HTTP 503 Authorization: Bearer fixture-secret'});
+      const event=await frames.next();
+      expect(JSON.stringify(event)).toContain('HTTP 503');
+      expect(JSON.stringify(event)).not.toContain('fixture-secret');
+      await expect.poll(async()=>(await ws.lookup(conversation.id))?.lastRetryError?.errorMessage).toContain('[REDACTED]');
+      socket.close();await once(socket,'close');await server!.close();
+      await start(new Workspaces(workspaceRoot));socket=await connect(server!.address().port);frames=new FrameQueue(socket);
+      socket.send(encodeFrame({v:1,type:'open',sessionId:conversation.id}));
+      const restored=await frames.next();
+      expect(restored).toMatchObject({type:'opened',lastRetryError:{attempt:1,errorMessage:expect.stringContaining('HTTP 503')}});
+      expect(JSON.stringify(restored)).not.toContain('fixture-secret');
+    }finally{socket?.close();await server?.close();server=undefined;rmSync(root,{recursive:true,force:true});}
   });
 
   it('retains completed run status through browser reattachment, idle retirement and Host restart',async()=>{

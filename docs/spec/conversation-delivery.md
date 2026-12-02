@@ -281,3 +281,19 @@ does not reach `requestDisplaySync`. The helper's existence is not UI acceptance
 This was found by tracing the reachable caller during the spec refresh, not by a
 new runtime test. It remains a code gap; this documentation change does not repair
 it, waive the requirement, or assert that another reconnect path always repairs it.
+
+## Retry error details
+
+When an Agent reports a retry, the Host forwards the available error message and
+additional details to both display modes. Codex retries retain the native message
+instead of synthesizing an error when none was supplied. Pi retry events retain
+their existing error text. The Browser displays the latest attempt as selectable
+plain text with a copy action and identifies unavailable details explicitly.
+
+Before sending or persisting a retry error, the Host removes common credential
+values and bounds each field to 32 KiB with an explicit truncation marker. The
+latest sanitized error is stored with its owning conversation and included when
+that conversation is opened again. A scoped Browser cache supports immediate
+restoration. A completed run labels the information as the latest retry rather
+than reporting that an inactive run is still retrying. Native retry policy and
+the underlying model request remain unchanged.

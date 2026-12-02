@@ -116,6 +116,30 @@ let connectionAuthEpoch=null, resumeMetadataEpoch=null, resumeMetadataAt=0;
 let modelsRequestEpoch=0, modelsSyncTimer=null;
 
 let retryNote;
+function retryStorageKey() {
+  return currentUser && activeId ? 'pi-coffee.retry-error.v1:' + encodeURIComponent(currentUser) + ':' + encodeURIComponent(activeId) : null;
+}
+function showRetryError(event, persist = true) {
+  const key=retryStorageKey();
+  const message=typeof event.errorMessage==='string' && event.errorMessage.trim() ? event.errorMessage : 'Agent 未返回具体错误';
+  const details=typeof event.additionalDetails==='string' && event.additionalDetails.trim() ? '\n' + event.additionalDetails : '';
+  const text=(event.finished?'最近一次重试':'正在重试') + '（' + event.attempt + '/' + event.maxAttempts + '）\n' + message + details;
+  if(persist && key)try{localStorage.setItem(key,JSON.stringify({attempt:event.attempt,maxAttempts:event.maxAttempts,errorMessage:message,additionalDetails:event.additionalDetails,finished:event.finished===true}));}catch{}
+  if(retryNote?.node?.isConnected && retryNote.text===text)return;
+  if(retryNote?.node?.isConnected){retryNote.text=text;retryNote.node.textContent=text;}
+  else {retryNote=pushNote(text,true);retryNote.node.style.whiteSpace='pre-wrap';}
+  const copy=document.createElement('button');copy.type='button';copy.textContent='复制错误';
+  copy.onclick=async()=>{if(await copyText([message,details.trim()].filter(Boolean).join('\n')))toast('错误已复制');else toast('复制失败，请手动选择文字');};
+  retryNote.node.append(document.createElement('br'),copy);
+}
+function finishRetryError(){
+  const key=retryStorageKey();if(!key)return;
+  try{const item=JSON.parse(localStorage.getItem(key));if(item)showRetryError({...item,finished:true});}catch{}
+}
+function restoreRetryError(){
+  const key=retryStorageKey();if(!key)return;
+  try{const item=JSON.parse(localStorage.getItem(key));if(item && Number.isFinite(item.attempt) && Number.isFinite(item.maxAttempts))showRetryError(item,false);}catch{}
+}
 let finishedWhileHidden = false;
 const pendingToolFills = new Set();
 let activeRecoveryGeneration=null;
@@ -135,7 +159,7 @@ const syncStatus=createSyncStatus($('#conversation-sync-status'),{onRetry:()=>{i
 let displayMode="compact",displaySaving=false,displayAnchor=null,displayRequest=null,displayTimer=null;
 const conversationRepository=new ConversationRepository({displayMode,onUnauthorized:()=>{revokeCachedIdentity();void clearPreviews();}});
 const syncedView=new ConversationSyncView({container:ui.thread,scroller:ui.scroller,repository:conversationRepository,context:()=>currentRenderView(),
-  onRendered:(visible,state,changed)=>{restoreDisplayAnchor();entries=visible;completionSpeech?.project(visible);if(changed)refreshToolDownloadLinks(changed);renderUncertainPrompts();if(streaming&&state.runState==='running'&&visible.at(-1)?.k!=='user')showThinking(false);for(let i=visible.length-1;i>=0;i--)if(visible[i].k==='user'){lastUserText=splitUploadedFilesText(visible[i].text||'').text;break;}scheduleRecentThread();maybeReadCompletion();},
+  onRendered:(visible,state,changed)=>{restoreDisplayAnchor();entries=visible;completionSpeech?.project(visible);if(changed)refreshToolDownloadLinks(changed);renderUncertainPrompts();restoreRetryError();if(streaming&&state.runState==='running'&&visible.at(-1)?.k!=='user')showThinking(false);for(let i=visible.length-1;i>=0;i--)if(visible[i].k==='user'){lastUserText=splitUploadedFilesText(visible[i].text||'').text;break;}scheduleRecentThread();maybeReadCompletion();},
   onError:()=>syncStatus.update({conversationId:activeId,state:'error',message:'读取失败，可重试；已显示的内容仍保留'})});
 function requestConversationSync(){
   if(!activeId||!currentUser)return;
@@ -1105,6 +1129,7 @@ function renderHistory(frame) {
   if (uploadLog.length) renderUploadLogCard();
   if (entries.length === 0&&!frame.recentPage?.olderCursor) renderHero();
   if (streaming) showThinking(true);
+  restoreRetryError();
   completionSpeech?.project(entries);
   scrollToEnd();
   addRegenerateButton();
@@ -2174,6 +2199,7 @@ function handleFrame(frame, ws) {
       renderHeader();
       return;
     case 'opened':
+      if(frame.lastRetryError)showRetryError({...frame.lastRetryError,finished:frame.state?.isStreaming!==true});
       void loadRuntimeStatus();
       if(pendingOpenId && pendingOpenId!=="new" && frame.sessionId!==pendingOpenId)return;
       engine=frame.engine || workspaceState?.conversations.find(c=>c.id===frame.sessionId)?.engine || "pi";capabilities=frame.capabilities || null;models=null;resetSlashCommands();skillReloadScope=null;
@@ -2447,6 +2473,7 @@ function handleEvent(event,{replayed=false}={}) {
   if(type==='native_request'){handleExtensionUi(event);return;}
   if(type==='background_state'){ui.status.textContent=event.known?(event.active?`后台任务：${event.active}`:'后台任务已结束'):'后台任务状态未知';return;}
   if(type==='run_completed'){
+    finishRetryError();
     liveCompletionSettled=true;
     refreshSettledFiles();
     queuedRequests.clear();
@@ -2507,16 +2534,12 @@ function handleEvent(event,{replayed=false}={}) {
     return;
   }
 
-  if (type === 'auto_retry_start') {
-    // One note per turn, updated in place: Codex can retry many times in a row.
-    const text = '上游暂时不可用，正在重试（' + event.attempt + '/' + event.maxAttempts + '）…';
-    if (retryNote && retryNote.node.isConnected) { retryNote.text = text; retryNote.node.textContent = text; } else retryNote = pushNote(text);
-    return;
-  }
+  if (type === 'auto_retry_start') { showRetryError(event); return; }
   if(type==='context_operation'){compacting=event.active===true;refreshComposer();if(!compacting && event.success===false)pushNote(event.message || '压缩未完成，原对话保留。',true);if(!compacting && event.success===true)pushNote(engine==='pi'||event.mode==='handoff' ? '交接压缩完成，已保留原对话和历史。' : '上下文压缩完成。');return;}
   if (type === 'compaction_end') { if(compacting)return; const notice = compactionNotice(event); pushNote(notice.text, notice.failure); send({ v: 1, type: 'get_stats' }); return; }
 
   if (type === 'agent_settled') {
+    finishRetryError();
     liveCompletionSettled=true;
     refreshSettledFiles();
     queuedRequests.clear();

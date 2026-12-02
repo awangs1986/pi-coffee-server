@@ -18,6 +18,16 @@ async function setup(prefix:string) {
 }
 
 describe("Conversation Checkout boundaries",()=>{
+  it("persists the latest retry details per conversation across store reload",async()=>{
+    const value=await setup('coffee-retry-persist-');
+    try{
+      const {root,store,conversation}=value;
+      await store.recordRetryError(conversation.id,{attempt:1,maxAttempts:3,errorMessage:'first'});
+      await store.recordRetryError(conversation.id,{attempt:2,maxAttempts:3,errorMessage:'HTTP 503',additionalDetails:'server busy'});
+      const reopened=new Workspaces(join(root,'store'),{ownerId:'vm-a'});
+      expect((await reopened.lookup(conversation.id))?.lastRetryError).toEqual({attempt:2,maxAttempts:3,errorMessage:'HTTP 503',additionalDetails:'server busy'});
+    }finally{await rm(value.root,{recursive:true,force:true});}
+  });
   it("reviews committed, dirty and untracked files against the fetched target without exposing private files",async()=>{
     const value=await setup("coffee-review-");try{
       await writeFile(join(value.conversation.cwd,"notes.txt"),"hello review");await writeFile(join(value.conversation.cwd,".env"),"PRIVATE=1");

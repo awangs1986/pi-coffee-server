@@ -54,6 +54,22 @@ function submit(){q('composer').dispatchEvent(new Event('submit',{cancelable:tru
 async function select(name:string){const row=[...document.querySelectorAll<HTMLElement>('.session-item')].find(n=>n.textContent?.includes(name));expect(row).toBeDefined();row!.click();await tick();}
 const key=(name:string,options:KeyboardEventInit={})=>new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...options});
 
+it('shows retry details and keeps the latest error when switching conversations',async()=>{
+  intercept=url=>url==='/auth/me'?json({auth:true,user:'fixture-user'}):undefined;
+  await boot();await select('Chat A');
+  const ws=sockets.at(-1)!;
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:2,maxAttempts:5,errorMessage:'503 gateway overloaded',additionalDetails:'connection closed'}});
+  await tick();
+  expect(q('thread').textContent).toContain('503 gateway overloaded');
+  expect(q('thread').textContent).toContain('connection closed');
+  await select('Work B');expect(q('thread').textContent).not.toContain('503 gateway overloaded');
+  await select('Chat A');expect(q('thread').textContent).toContain('503 gateway overloaded');
+  sockets.at(-1)!.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:3,maxAttempts:5}});
+  await tick();
+  expect(q('thread').textContent).toContain('Agent 未返回具体错误');
+  expect(q('thread').textContent).not.toContain('503 gateway overloaded');
+});
+
 it('keeps a delayed task creation from selecting over another task',async()=>{
   const gate=deferred();intercept=(_url,b)=>b?.action==='conversation'?gate.promise:undefined;
   await boot(null);type('First task');submit();await tick();await select('Work B');

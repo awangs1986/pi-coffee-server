@@ -77,6 +77,11 @@ const text = (events: Event[]) => events
 describe("Codex app-server adapter", () => {
   const benches: Bench[] = [];
   const setup = () => { const b = bench(); benches.push(b); return b; };
+  it('forwards native retry errors and details',async()=>{
+    const b=setup(),session=await b.factory().create({sessionId:'retry-test'}),events=recorder(session);
+    await session.prompt('fixture:retry-error');
+    expect(await events.until(e=>e.type==='auto_retry_start')).toMatchObject({attempt:2,maxAttempts:5,errorMessage:'503 Service Unavailable 2/5',additionalDetails:'gateway overloaded'});
+  });
   it('keeps the current turn active across a delayed completion for the previous turn',async()=>{
     const b=setup(),session=await b.factory().create({sessionId:'current-turn'}),events=recorder(session);
     await session.prompt('fixture:late-completion');

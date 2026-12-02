@@ -305,6 +305,7 @@ export type ServerFrame = (
   | {
       v: typeof PROTOCOL_VERSION;
       type: "opened";
+      lastRetryError?: {attempt:number;maxAttempts:number;errorMessage?:string;additionalDetails?:string};
       recoveryGeneration?:string;
       syncProtocol?: 2;
       displayMode?: "compact" | "detailed";

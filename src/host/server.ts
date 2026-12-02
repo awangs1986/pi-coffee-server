@@ -966,6 +966,13 @@ export class HostServer {
         }
       }) : undefined;
       const registry = new HostSessionRegistry({turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onEvent:(id,event)=>{
+        if(event && typeof event==='object' && !Array.isArray(event) && event.type==='auto_retry_start' && scope.workspaces) {
+          const attempt=typeof event.attempt==='number'?event.attempt:1;
+          const maxAttempts=typeof event.maxAttempts==='number'?event.maxAttempts:1;
+          const errorMessage=typeof event.errorMessage==='string'?event.errorMessage:undefined;
+          const additionalDetails=typeof event.additionalDetails==='string'?event.additionalDetails:undefined;
+          void this.trackBackground(scope.workspaces.recordRetryError(id,{attempt,maxAttempts,errorMessage,additionalDetails})).catch(()=>console.warn('Retry error could not be saved'));
+        }
         const delivery = answerDeliveries?.observe(id, event);
         if (delivery) void this.trackBackground(delivery);
         index?.event(id,event);mishu?.event(id,event);
@@ -1753,6 +1760,7 @@ class HostSocket implements SessionSink {
       sessionId: result.session.id,
       cursor: result.session.currentCursor,
       state,
+      ...(task?.lastRetryError ? {lastRetryError:task.lastRetryError} : {}),
     });
     this.send(syncPage?{v:1,type:'history',sessionId:result.session.id,entries:syncPage.entries,leafId:result.history.leafId,truncated:Boolean(syncPage.olderCursor),syncProtocol:2,bindingEpoch:syncPage.bindingEpoch,baseRevision:syncPage.baseRevision,headRevision:syncPage.headRevision,lastSourceCheckAt:syncPage.lastSourceCheckAt,snapshotId:syncPage.snapshotId,olderCursor:syncPage.olderCursor,sourceFreshness:syncPage.sourceFreshness}:{...boundedHistoryFrame(result.session.id, this.displayMode==='compact'?result.history.entries.map(compactEntry).filter(Boolean):result.history.entries, result.history.leafId),completionId:result.completionId,...(result.recentPage?{recentPage:result.recentPage,truncated:Boolean(result.recentPage.olderCursor)}:{})});
     if(syncPage)this.index!.scheduleAudit(sessionId,true);

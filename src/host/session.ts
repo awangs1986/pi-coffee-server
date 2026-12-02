@@ -1,3 +1,4 @@
+import {retryErrorText} from './retry-error.js';
 import {automatedConversationRequest} from '../shared/conversation-relay.js';
 import {RecentHistoryPager} from './recent-history.js';
 import {QueueStore} from './queue-store.js';
@@ -589,6 +590,13 @@ export class HostSession {
 
   private handlePiEvent(event: unknown): void {
     const safeEvent = toJsonValue(event);
+    if (isRecord(safeEvent) && safeEvent.type === 'auto_retry_start') {
+      for (const key of ['errorMessage', 'additionalDetails']) {
+        const value = retryErrorText(safeEvent[key]);
+        if (value === undefined) delete safeEvent[key];
+        else safeEvent[key] = value;
+      }
+    }
     try{this.onEvent?.(this.id,safeEvent);}catch{/* Display ingestion must never interrupt native execution. */}
     const runPhase=isRecord(safeEvent)?runLifecycle(safeEvent.type):undefined;
     if(runPhase){
