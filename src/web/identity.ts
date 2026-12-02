@@ -14,11 +14,15 @@ export interface IdentityOptions {
   sessionMs?: number;
   sharedHost?: boolean;
 }
-interface Login { id: string; login: string; token: string; expires: number; checked: number; route: UserRoute; checking?: Promise<boolean> }
+interface Login { id: string; login: string; token: string; refreshToken?: string; expires: number; checked: number; route: UserRoute; checking?: Promise<boolean> }
 export class IdentityUnavailableError extends Error {
   constructor(){super('Gitea identity check temporarily unavailable');}
 }
-class IdentityRejectedError extends Error {}
+class IdentityRejectedError extends Error {
+  constructor(readonly reason: 'provider_401' | 'provider_403' | 'account_changed_or_disabled' | 'refresh_rejected') {
+    super(reason);
+  }
+}
 const COOKIE = "coffee_session";
 function cookie(req: IncomingMessage, name: string) { return (req.headers.cookie ?? "").split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1); }
 export class Identity {
@@ -51,12 +55,14 @@ export class Identity {
     const session = this.sessions.get(key);
     if (!session) return;
     if (session.expires <= Date.now()) {
+      console.info('[web-auth] session expired');
       this.sessions.delete(key);
       return;
     }
     let route: UserRoute | undefined;
     try { route = this.routes()[session.id]; } catch { throw new IdentityUnavailableError(); }
     if (!route || route.hostUrl !== session.route.hostUrl || route.hostToken !== session.route.hostToken || route.user !== session.route.user) {
+      console.info('[web-auth] route changed');
       this.sessions.delete(key);
       return;
     }
@@ -65,14 +71,43 @@ export class Identity {
 
   private async recheck(key: string, session: Login): Promise<boolean> {
     try {
-      const user = await this.user(session.token);
-      if (String(user.id) !== session.id || user.active === false || user.prohibit_login === true) throw new IdentityRejectedError();
+      const user = await this.user(session.token).catch(async error => {
+        if (!(error instanceof IdentityRejectedError) || error.reason !== 'provider_401' || !session.refreshToken) throw error;
+        await this.refresh(session, session.refreshToken);
+        return this.user(session.token);
+      });
+      if (String(user.id) !== session.id || user.active === false || user.prohibit_login === true) throw new IdentityRejectedError('account_changed_or_disabled');
       session.checked = Date.now();
       return true;
     } catch (error) {
       if (!(error instanceof IdentityRejectedError)) throw error;
+      console.info('[web-auth] session rejected', error.reason);
       this.sessions.delete(key);
       return false;
+    }
+  }
+
+  private async refresh(session: Login, refreshToken: string): Promise<void> {
+    try {
+      const response = await this.request(new URL('/login/oauth/access_token', this.options.giteaUrl), {
+        method: 'POST',
+        body: new URLSearchParams({grant_type:'refresh_token', refresh_token:refreshToken,
+          client_id:this.options.clientId, client_secret:this.options.clientSecret}),
+        signal: AbortSignal.timeout(8000), redirect: 'error'
+      });
+      const tokens = await response.json() as {access_token?:string; refresh_token?:string; error?:string};
+      if (!response.ok) {
+        if ((response.status === 400 || response.status === 401) && tokens.error === 'invalid_grant') throw new IdentityRejectedError('refresh_rejected');
+        throw new IdentityUnavailableError();
+      }
+      if (typeof tokens.access_token !== 'string' || !tokens.access_token) throw new IdentityUnavailableError();
+      // Retain a rotated grant even if the subsequent identity read times out.
+      session.token = tokens.access_token;
+      console.info('[web-auth] access token renewed');
+      if (typeof tokens.refresh_token === 'string' && tokens.refresh_token) session.refreshToken = tokens.refresh_token;
+    } catch (error) {
+      if (error instanceof IdentityRejectedError) throw error;
+      throw new IdentityUnavailableError();
     }
   }
 
@@ -102,7 +137,8 @@ export class Identity {
   private async user(token: string) {
     try {
       const res = await this.request(`${this.options.giteaUrl.replace(/\/$/,'')}/api/v1/user`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: 'error' });
-      if (res.status === 401 || res.status === 403) throw new IdentityRejectedError();
+      if (res.status === 401) throw new IdentityRejectedError('provider_401');
+      if (res.status === 403) throw new IdentityRejectedError('provider_403');
       if (!res.ok) throw new IdentityUnavailableError();
       const user = await res.json() as {id?:number;login?:string;active?:boolean;prohibit_login?:boolean};
       if (!Number.isSafeInteger(user.id) || typeof user.login !== 'string') throw new IdentityUnavailableError();
@@ -146,7 +182,7 @@ export class Identity {
         for (const [k,v] of this.sessions) if(v.expires < Date.now()) this.sessions.delete(k);
         if(this.sessions.size >= 1000) throw new Error('Session capacity reached');
         const key = randomBytes(32).toString('hex'); const duration = this.options.sessionMs ?? 8*3600000;
-        this.sessions.set(key,{id:String(user.id),login:user.login,token:tokens.access_token,expires:Date.now()+duration,checked:Date.now(),route:{...route}});
+        this.sessions.set(key,{id:String(user.id),login:user.login,token:tokens.access_token,refreshToken:typeof tokens.refresh_token === 'string' ? tokens.refresh_token : undefined,expires:Date.now()+duration,checked:Date.now(),route:{...route}});
         this.setCookie(res,COOKIE,key,Math.floor(duration/1000));res.writeHead(302,{location:pending.returnTo});res.end();return true;
       }
       if(url.pathname === '/auth/logout' && req.method === 'POST') {

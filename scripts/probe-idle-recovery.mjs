@@ -133,6 +133,30 @@ try{
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
   await expectModel('gpt-6-luna');
   await page.unroute('**/auth/me');
+  // A single 401 may be followed by a valid identity. Retry without a page
+  // reload, while keeping the login link and avoiding an unauthorized socket.
+  let identityRejected=true,identityReads=0,documentRequests=0;
+  page.on('request',request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())documentRequests++;});
+  await page.route('**/auth/me',route=>{
+    identityReads++;
+    return identityRejected ? route.fulfill({status:401,json:{loginUrl:'/auth/login'}}) : route.continue();
+  });
+  const transientDraft='草稿在身份恢复后仍然存在';
+  await page.locator('#prompt').fill(transientDraft);
+  const socketsBeforeRejection=connections;
+  for(const ws of wsServer.clients)ws.close();
+  await page.locator('#conn-banner:not(.hidden)').waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.locator('#conn-banner a').waitFor({timeout:2000});
+  for(let attempt=0;attempt<100&&identityReads<2;attempt++){await page.clock.runFor(500);await new Promise(resolve=>setTimeout(resolve,30));}
+  if(identityReads<2||connections!==socketsBeforeRejection)throw Error('Repeated 401 must retain login link and keep socket closed: '+JSON.stringify({identityReads,connections,socketsBeforeRejection}));
+  if(await page.locator('#conn-banner a').count()!==1)throw Error('Repeated 401 lost the login link');
+  identityRejected=false;
+  for(let attempt=0;attempt<100&&connections===socketsBeforeRejection;attempt++){await page.clock.runFor(500);await new Promise(resolve=>setTimeout(resolve,30));}
+  await expectModel('gpt-6-luna');
+  if(connections!==socketsBeforeRejection+1||documentRequests!==0)throw Error('Recovered identity did not reconnect in place');
+  if(await page.locator('#prompt').inputValue()!==transientDraft)throw Error('Identity recovery lost the unsent draft');
+  await page.unroute('**/auth/me');
   const reloadDraft='正在输入的草稿 — 不应发送';
   await page.locator('#prompt').fill(reloadDraft);
   const beforeReload=frames.filter(frame=>frame.type==='prompt').length;
@@ -141,9 +165,11 @@ try{
   if(await page.locator('#prompt').inputValue()!==reloadDraft)throw Error('Full reload lost the unsent composer draft');
   if(frames.filter(frame=>frame.type==='prompt').length!==beforeReload)throw Error('Reload replayed a prompt');
   await page.locator('#session-list [data-session-id="a"]').click();
+  await page.clock.runFor(100);
   await expectModel('gpt-6.1-sol');
   if(await page.locator('#prompt').inputValue()!=='')throw Error('Conversation A received the draft from B');
   await page.locator('#session-list [data-session-id="b"]').click();
+  await page.clock.runFor(100);
   await expectModel('gpt-6-luna');
   if(await page.locator('#prompt').inputValue()!==reloadDraft)throw Error('Conversation B lost its recovered draft');
   identity.user='synthetic-other-profile';
@@ -151,7 +177,7 @@ try{
   await expectModel('gpt-6-luna');
   if(await page.locator('#prompt').inputValue()!=='')throw Error('Reload exposed another account’s draft');
   if(errors.length)throw Error(JSON.stringify(errors));
-  const result={pass:true,transport:'synthetic HTTP/WS with throttled Browser timers',browser:browser.version(),unfocusedIdleUpdates:true,focusRestoresLatestWithoutClick:true,wakeKeepsHealthySubscription:true,identityTimeoutRestoresLatest:true,lateIdentityIgnored:true,skillRetryInPlace:true,fullReloadDraftRetained:true,providerOutageRetainsEditing:true,draftScopeIsolated:true,errors};
+  const result={pass:true,transport:'synthetic HTTP/WS with throttled Browser timers',browser:browser.version(),unfocusedIdleUpdates:true,focusRestoresLatestWithoutClick:true,wakeKeepsHealthySubscription:true,identityTimeoutRestoresLatest:true,lateIdentityIgnored:true,skillRetryInPlace:true,fullReloadDraftRetained:true,providerOutageRetainsEditing:true,identityRejectionRecovery:true,draftScopeIsolated:true,errors};
   await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify({...result,evidence}));
 }finally{
   await browser?.close();for(const ws of wsServer.clients)ws.terminate();await new Promise(resolve=>wsServer.close(resolve));

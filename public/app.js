@@ -1713,6 +1713,9 @@ async function whoAmI(epoch, signal) {
       signInHref=loginUrl+'?returnTo='+encodeURIComponent(location.pathname);
       revokeCachedIdentity();
       setConnection('登录已失效。','error');
+      // A short-lived authorization failure may recover without a new login.
+      // Keep checking while retaining the explicit login link.
+      scheduleReconnect();
       await clearPreviews();
       return false;
     }

@@ -50,6 +50,51 @@ describe('Gitea identity and fixed VM routing',()=> {
    expect((await fetch(base+'/auth/me',{headers})).status).toBe(401);
   }finally{clock.mockRestore();await web.close();await new Promise<void>(resolve=>host.close(()=>resolve()));}
  });
+ it.each(['rotated','provider-outage','wrong-user','invalid_grant','forbidden'] as const)('handles %s Gitea refresh without extending the Web session',async scenario=>{
+  const start=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(start);
+  let checks=0,renewals=0;
+  const route={hostUrl:'ws://127.0.0.1:1/host',hostToken:'fixture'};
+  const provider:typeof fetch=async(url,init)=>{
+   if(String(url).endsWith('/access_token')){
+    const form=init?.body as URLSearchParams;
+    if(form.get('grant_type')==='authorization_code')return Response.json({access_token:'a',refresh_token:'r1'});
+    renewals++;
+    expect(form.get('refresh_token')).toBe('r'+renewals);
+    if(scenario==='invalid_grant')return Response.json({error:'invalid_grant'},{status:400});
+    return Response.json({access_token:'new'+renewals,refresh_token:'r'+(renewals+1)});
+   }
+   checks++;
+   const token=new Headers(init?.headers).get('authorization');
+   if(scenario==='provider-outage' && token==='Bearer new1' && Date.now()<start+32000)return new Response(null,{status:503});
+   if(checks>1 && (token==='Bearer a'||(token==='Bearer new1' && Date.now()>=start+62000)))
+    return new Response(null,{status:scenario==='forbidden'?403:401});
+   return Response.json({id:scenario==='wrong-user'&&checks>1?8:7,login:'owner'});
+  };
+  const web=new WebServer({port:0,hostUrl:route.hostUrl,identity:{giteaUrl:'http://gitea.test',publicUrl:'http://coffee.test',clientId:'app',clientSecret:'fixture',routes:()=>({'7':route}),sessionMs:95000,fetch:provider}});
+  await web.start();
+  try {
+   const base='http://127.0.0.1:'+web.address().port;
+   const login=await fetch(base+'/auth/login',{redirect:'manual'});
+   const state=new URL(login.headers.get('location')!).searchParams.get('state');
+   const callback=await fetch(base+'/auth/callback?state='+state+'&code=fixture',{redirect:'manual',headers:{cookie:login.headers.get('set-cookie')!.split(';')[0]}});
+   const headers={cookie:callback.headers.get('set-cookie')!.split(';')[0]};
+   const me=()=>fetch(base+'/auth/me',{headers}).then(r=>r.status);
+   clock.mockReturnValue(start+31000);
+   const expected=scenario==='rotated'?200:scenario==='provider-outage'?503:401;
+   expect(await Promise.all([me(),me(),me()])).toEqual([expected,expected,expected]);
+   expect(renewals).toBe(scenario==='forbidden'?0:1);
+   if(scenario==='provider-outage'){
+    clock.mockReturnValue(start+32000);
+    expect(await me()).toBe(200);expect(renewals).toBe(1);
+   }
+   if(scenario==='rotated'||scenario==='provider-outage'){
+    clock.mockReturnValue(start+63000);
+    expect(await me()).toBe(200);expect(renewals).toBe(2);
+    clock.mockReturnValue(start+96000);
+    expect(await me()).toBe(401);expect(renewals).toBe(2);
+   }
+  }finally{clock.mockRestore();await web.close();}
+ });
  it('recovers legacy login deep links after identity expiry without an open redirect',async()=> {
   const web=new WebServer({port:0,hostUrl:'ws://127.0.0.1:1/host',identity:{giteaUrl:'http://gitea.test',clientId:'app',clientSecret:'fixture',publicUrl:'http://coffee.test',routes:()=>({'7':{hostUrl:'ws://127.0.0.1:1/host',hostToken:'fixture'}}),fetch:(async(url)=>new Response(JSON.stringify(String(url).includes('access_token')?{access_token:'fixture'}:{id:7,login:'owner',active:true}))) as typeof fetch}});
   await web.start();const base=`http://127.0.0.1:${web.address().port}`;
