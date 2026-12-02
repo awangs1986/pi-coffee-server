@@ -107,6 +107,7 @@ it('preserves an unknown replacement socket after the recorded key process dies'
  const {createServer,createConnection}=await import('node:net'),{chmod}=await import('node:fs/promises'),f=await fixture(false);let key:ChildProcess|undefined,server:ReturnType<typeof createServer>|undefined;
  try{
   const first=f.launch('key');key=first.child;await expect.poll(async()=>{const state=await readFile(join(f.stateRoot,'state.json'),'utf8').then(JSON.parse,()=>({}));return state.listenerSocket?.pid;},{timeout:5000}).toBe(key.pid);
+  await expect.poll(()=>stat(f.socket).then(entry=>entry.isSocket(),()=>false),{timeout:5000}).toBe(true);
   const ended=once(key,'close');key.kill('SIGKILL');await ended;await rm(f.socket);server=createServer(connection=>{connection.on('error',()=>{});connection.end('unrelated fixture alive');});server.listen(f.socket);await once(server,'listening');await chmod(f.socket,0o660);
   const before=await readFile(f.sourcePolicy,'utf8'),run=await f.launch('key').result;expect(run).toMatchObject({code:1});expect(run.stderr).toContain('startup_socket_unowned');expect(await readFile(f.sourcePolicy,'utf8')).toBe(before);
   const client=createConnection(f.socket);let reply='';client.on('data',chunk=>reply+=chunk);await once(client,'end');expect(reply).toBe('unrelated fixture alive');
