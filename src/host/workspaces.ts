@@ -1,3 +1,4 @@
+import {retryErrorDetails} from './retry-error.js';
 import {writeForkHistory} from './fork-evidence.js';
 import {acquireFileLease} from './linux-file-lease.js';
 import {preparationBudget,preparationExecution,checkPreparation} from './preparation-execution.js';
@@ -16,7 +17,7 @@ import type {TakeoverState,TakeoverSegment} from "./takeover.js";
 import {checkedTaskRoot,claimTaskRoot,prepareTaskRoot,writeTaskJson} from './task-storage.js';
 import type {AgentHistory} from './agent-adapter.js';
 import {parseGitHubRepository} from './github.js';
-import { CHAT_ENGINES, CONTEXT_RESET_ENGINES, parseAgentEngine, type AgentEngine, type SessionSummary } from "../shared/protocol.js";
+import { CHAT_ENGINES, CONTEXT_RESET_ENGINES, parseAgentEngine, type AgentEngine, type SessionSummary, type RetryErrorDetails } from "../shared/protocol.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID, createHash } from "node:crypto";
@@ -821,6 +822,30 @@ export class Workspaces {
     }
   },()=>this.conversationLock(id));}
   async cwd(id:string) { const c=await this.lookup(id);if(!c)throw new Error('Create a task before prompting');if(c.archived || c.workspaceRemoved)throw new Error('Restore the archived conversation first (pending deletion cannot be resumed)');return this.checkDirectory(c); }
+  private retryErrorPath(id:string) {
+    return join(this.root,'.coffee','retry-errors',sha(id)+'.json');
+  }
+  async latestRetryError(id:string):Promise<RetryErrorDetails|undefined> {
+    if (!await this.lookup(id)) return;
+    const path=this.retryErrorPath(id);
+    try {
+      await privateDir(dirname(path));
+      const record:unknown=await readJson(path);
+      return record && typeof record==='object' && !Array.isArray(record) ? retryErrorDetails(record as Record<string,unknown>) : undefined;
+    } catch {
+      // Retry details are optional. A missing or unreadable record cannot block opening.
+      return undefined;
+    }
+  }
+  async recordRetryError(id:string,event:RetryErrorDetails) {
+    return this.mutate(async()=>{
+      const task=this.state.conversations.find(item=>item.id===id);
+      if (!task || task.workspaceRemoved || task.cleanupStarted) return;
+      const path=this.retryErrorPath(id);
+      await privateDir(dirname(path),true);
+      await durableJson(path,event);
+    },()=>this.conversationLock(id));
+  }
   async markRun(id:string, runState:"running"|"idle"|"interrupted",requestId?:string) {return this.mutate(async()=>{
     const c=this.state.conversations.find(c=>c.id===id);if(!c)return;
     if(runState==="running" && c.archived)throw new Error("Conversation archived");
@@ -1229,6 +1254,11 @@ export class Workspaces {
     c.workspaceRemoved=true;await this.save();
     }
     await deleteHistory();
+    const retryPath=this.retryErrorPath(id);
+    if (await lstat(dirname(retryPath)).then(()=>true,(error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return false;throw error;})) {
+      await privateDir(dirname(retryPath));
+      await rm(retryPath,{force:true});
+    }
     if(c.taskRoot && await lstat(c.taskRoot).then(()=>true,()=>false)){await checkedTaskRoot(c.taskRoot);await rm(c.taskRoot,{recursive:true});}
     // Remote objects are retained; local files are deleted only within the confirmed scope.
     this.state.deletedIds=[...(this.state.deletedIds ?? []),id];this.state.conversations=this.state.conversations.filter(v=>v.id!==id);await this.save();return {ok:true,retained:c.workspaceKind==='chat' ? [] : ['remote branch','pull request','repository']};

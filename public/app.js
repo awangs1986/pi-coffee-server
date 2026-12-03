@@ -116,6 +116,54 @@ let connectionAuthEpoch=null, resumeMetadataEpoch=null, resumeMetadataAt=0;
 let modelsRequestEpoch=0, modelsSyncTimer=null;
 
 let retryNote;
+const retryErrors = new Map();
+const retryKey = () => JSON.stringify([currentUser,activeId]);
+
+function rememberRetryError(details, active) {
+  if (!activeId || !Number.isSafeInteger(details.attempt) || !Number.isSafeInteger(details.maxAttempts)) return;
+  const key = retryKey();
+  retryErrors.delete(key);
+  retryErrors.set(key, {attempt:details.attempt,maxAttempts:details.maxAttempts,
+    errorMessage:typeof details.errorMessage==='string'?details.errorMessage:'',
+    additionalDetails:typeof details.additionalDetails==='string'?details.additionalDetails:'',
+    active});
+  if (retryErrors.size > 16) retryErrors.delete(retryErrors.keys().next().value);
+}
+
+function restoreRetryError() {
+  const key = retryKey();
+  const details = retryErrors.get(key);
+  if (retryNote?.key !== key || !details) {
+    retryNote?.node.remove();
+    retryNote = undefined;
+  }
+  if (!details) return;
+  const message = details.errorMessage || 'Agent 未返回具体错误';
+  const diagnostic = [message,details.additionalDetails].filter(Boolean).join('\n');
+  const label = details.active ? '正在重试' : '最近一次重试';
+  const text = `${label}（${details.attempt}/${details.maxAttempts}）\n${diagnostic}`;
+  if (retryNote?.node.isConnected && retryNote.text===text) return;
+
+  const node = retryNote?.node.isConnected ? retryNote.node : noteNode({text:'',failure:true});
+  node.textContent = text;
+  node.style.whiteSpace = 'pre-wrap';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = '复制错误';
+  copy.onclick = async()=>toast(await copyText(diagnostic)?'错误已复制':'复制失败，请手动选择文字');
+  node.append(document.createElement('br'),copy);
+  if (!node.isConnected) appendNode(node);
+  // Keep diagnostics out of the persisted transcript preview.
+  retryNote = {key,node,text};
+}
+
+function finishRetryError() {
+  const details = retryErrors.get(retryKey());
+  if (details?.active) {
+    details.active = false;
+    restoreRetryError();
+  }
+}
 let finishedWhileHidden = false;
 const pendingToolFills = new Set();
 let activeRecoveryGeneration=null;
@@ -135,7 +183,7 @@ const syncStatus=createSyncStatus($('#conversation-sync-status'),{onRetry:()=>{i
 let displayMode="compact",displaySaving=false,displayAnchor=null,displayRequest=null,displayTimer=null;
 const conversationRepository=new ConversationRepository({displayMode,onUnauthorized:()=>{revokeCachedIdentity();void clearPreviews();}});
 const syncedView=new ConversationSyncView({container:ui.thread,scroller:ui.scroller,repository:conversationRepository,context:()=>currentRenderView(),
-  onRendered:(visible,state,changed)=>{restoreDisplayAnchor();entries=visible;completionSpeech?.project(visible);if(changed)refreshToolDownloadLinks(changed);renderUncertainPrompts();if(streaming&&state.runState==='running'&&visible.at(-1)?.k!=='user')showThinking(false);for(let i=visible.length-1;i>=0;i--)if(visible[i].k==='user'){lastUserText=splitUploadedFilesText(visible[i].text||'').text;break;}scheduleRecentThread();maybeReadCompletion();},
+  onRendered:(visible,state,changed)=>{restoreDisplayAnchor();entries=visible;completionSpeech?.project(visible);if(changed)refreshToolDownloadLinks(changed);renderUncertainPrompts();restoreRetryError();if(streaming&&state.runState==='running'&&visible.at(-1)?.k!=='user')showThinking(false);for(let i=visible.length-1;i>=0;i--)if(visible[i].k==='user'){lastUserText=splitUploadedFilesText(visible[i].text||'').text;break;}scheduleRecentThread();maybeReadCompletion();},
   onError:()=>syncStatus.update({conversationId:activeId,state:'error',message:'读取失败，可重试；已显示的内容仍保留'})});
 function requestConversationSync(){
   if(!activeId||!currentUser)return;
@@ -245,11 +293,14 @@ function invalidatePreview(id){
   if(id===activeId){models=null;modelPreview=null;renderAgentSettings();}
   void conversationRepository.invalidate(id);
   if(id===activeId){conversationDisplay.invalidate(id);resetThread();}
+  retryErrors.delete(previewKey(id));
   recentConversations.delete(previewKey(id));
   void previewStore.delete(currentUser,id);
   if(id===activeId && previewScroll!==null)resetThread();
 }
 function clearPreviews(){
+  retryErrors.clear();
+  restoreRetryError();
   conversationModels.clear();modelPreview=null;models=null;renderAgentSettings();
   clearTimeout(previewTimer);previewTimer=null;recentConversations.clear();return Promise.all([previewStore.clear(),conversationRepository.clear()]);
 }
@@ -1105,6 +1156,7 @@ function renderHistory(frame) {
   if (uploadLog.length) renderUploadLogCard();
   if (entries.length === 0&&!frame.recentPage?.olderCursor) renderHero();
   if (streaming) showThinking(true);
+  restoreRetryError();
   completionSpeech?.project(entries);
   scrollToEnd();
   addRegenerateButton();
@@ -1734,7 +1786,7 @@ async function whoAmI(epoch, signal) {
     currentUser = typeof info.user==='string' ? info.user : info.user?.id ? 'gitea-'+info.user.id : null;
     if(previousUser!==currentUser)resetReleaseStatus();
     if(previousUser!==currentUser && disposeFilePreview)closeWorkspaceDetail();
-    if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();resetThread();}
+    if(previousUser!==currentUser){retryErrors.clear();goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();resetThread();}
     engineDirectory.setScope(currentUser ?? 'local');
     completionReads.setScope(currentUser);conversationRepository.setScope(currentUser);conversationModels.setScope(currentUser);
     if(currentUser)loginCoffee.play(currentUser);
@@ -1766,6 +1818,7 @@ function revokeCachedIdentity({discardDrafts=false}={}){
   if(discardDrafts)textDrafts.clear();
   else flushTextDraft();
   textDrafts.setScope(null);
+  retryErrors.clear();
   resetReleaseStatus();
   if(workspaceDetailOpen)closeWorkspaceDetail();
   goalControls.reset();
@@ -2174,8 +2227,9 @@ function handleFrame(frame, ws) {
       renderHeader();
       return;
     case 'opened':
-      void loadRuntimeStatus();
       if(pendingOpenId && pendingOpenId!=="new" && frame.sessionId!==pendingOpenId)return;
+      if(!pendingOpenId && activeId && frame.sessionId!==activeId)return;
+      void loadRuntimeStatus();
       engine=frame.engine || workspaceState?.conversations.find(c=>c.id===frame.sessionId)?.engine || "pi";capabilities=frame.capabilities || null;models=null;resetSlashCommands();skillReloadScope=null;
       const sameTransfer=(transfer?.sessionId || transfer?.scope)===frame.sessionId;
       // The Host cursor belongs to this attachment. Indexed history can survive a Host restart.
@@ -2186,6 +2240,8 @@ function handleFrame(frame, ws) {
       opened = true;
       pendingOpenId = null;
       activeId = frame.sessionId;
+      if(frame.lastRetryError)rememberRetryError(frame.lastRetryError,frame.lastRetryError.active===true);
+      else finishRetryError();
       if(creationRequest?.id===activeId&&creationRequest.owner===currentUser&&creationRequest.engine===engine&&creationRequest.settings){
         applyCreationSettings(creationRequest.settings,engine);
         creationRequest=null;saveCreation();
@@ -2202,6 +2258,7 @@ function handleFrame(frame, ws) {
       rememberTask(activeId);
       statsCache = null;
       if(previewScroll===null&&!conversationDisplay.hasIndex)resetThread();
+      restoreRetryError();
       clearExtensionUi();
       if(!sameTransfer)resetTransfers();
       void loadWorkspace();
@@ -2407,7 +2464,7 @@ function handleFrame(frame, ws) {
       }
       if (!opened || frame.code === 'not_open' || frame.code === 'already_open') {pendingOpenId = null;syncStatus.update({conversationId:activeId,state:'error',message:'同步失败，可重试'});}
       if (queuedPrompt !== null && frame.code !== 'busy') {restoreQueuedPrompt();refreshComposer();}
-      if (frame.fatal) ws.close();
+      if (frame.fatal) { finishRetryError();ws.close(); }
       return;
     }
     default:
@@ -2421,7 +2478,8 @@ function handleEvent(event,{replayed=false}={}) {
   if(type==='display_boundary'){currentAssistant=undefined;return;}
   if(type==='display_notice'){if(displayMode==='detailed')pushNote(event.text,Boolean(event.error));return;}
 
-  if (type === 'agent_start') {admittedPrompt=null;startCompletionReadRun(replayed); setStreaming(true); showThinking(true); currentAssistant = undefined; retryNote = undefined; return; }
+  if (!replayed && ['agent_start','run_started','agent_settled','run_completed','auto_retry_end'].includes(type))finishRetryError();
+  if (type === 'agent_start') {admittedPrompt=null;startCompletionReadRun(replayed); setStreaming(true); showThinking(true); currentAssistant = undefined; return; }
   if (type === 'tool_execution_update') {
     // Live output of a running command: refresh the card at most once per frame.
     const entry = event.toolCallId && openTools.get(event.toolCallId);
@@ -2508,9 +2566,8 @@ function handleEvent(event,{replayed=false}={}) {
   }
 
   if (type === 'auto_retry_start') {
-    // One note per turn, updated in place: Codex can retry many times in a row.
-    const text = '上游暂时不可用，正在重试（' + event.attempt + '/' + event.maxAttempts + '）…';
-    if (retryNote && retryNote.node.isConnected) { retryNote.text = text; retryNote.node.textContent = text; } else retryNote = pushNote(text);
+    // The opened frame already represents the latest retry at its cursor.
+    if (!replayed) { rememberRetryError(event,true);restoreRetryError(); }
     return;
   }
   if(type==='context_operation'){compacting=event.active===true;refreshComposer();if(!compacting && event.success===false)pushNote(event.message || '压缩未完成，原对话保留。',true);if(!compacting && event.success===true)pushNote(engine==='pi'||event.mode==='handoff' ? '交接压缩完成，已保留原对话和历史。' : '上下文压缩完成。');return;}

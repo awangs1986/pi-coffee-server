@@ -94,6 +94,7 @@ async function runTurn(thread, input, options) {
   if (options.effort) thread.effort = options.effort;
   save(thread.id);
   notify("turn/started", { threadId: thread.id, turn: { ...turn, items: [] } });
+  if(text==='fixture:retry-error')notify('error',{threadId:thread.id,turnId,willRetry:true,error:{message:'503 Service Unavailable 2/5',additionalDetails:'gateway overloaded'}});
   if(text==='fixture:late-completion'){
     notify('turn/completed',{threadId:thread.id,turn:{id:'previous-turn',status:'completed',items:[]}});
     await waitTrackingGate('release-current-turn');

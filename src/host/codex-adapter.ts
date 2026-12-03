@@ -1218,10 +1218,11 @@ class CodexSession implements PiSession {
         return;
       case "error": {
         const error = params.error as Obj | undefined;
-        const message = typeof error?.message === "string" ? error.message : "Codex error";
+        const message = typeof error?.message === "string" ? error.message : undefined;
         if (params.willRetry === true) {
-          const match = /(\d+)\s*\/\s*(\d+)/.exec(message);
-          this.emit({ type: "auto_retry_start", attempt: match ? Number(match[1]) : 1, maxAttempts: match ? Number(match[2]) : 1 });
+          if (this.activeTurnId && typeof params.turnId === "string" && params.turnId !== this.activeTurnId) return;
+          const match = /(\d+)\s*\/\s*(\d+)/.exec(message ?? '');
+          this.emit({ type: "auto_retry_start", attempt: match ? Number(match[1]) : 1, maxAttempts: match ? Number(match[2]) : 1, ...(message ? {errorMessage:message} : {}), ...(typeof error?.additionalDetails === "string" ? { additionalDetails: error.additionalDetails } : {}) });
         }
         return;
       }

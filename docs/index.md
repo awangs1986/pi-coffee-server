@@ -72,6 +72,7 @@ recovery, same-VM OAuth configuration, Skill retries and recoverable queued inpu
 Source publication and actual activation remain separate states.
 
 - Compact/Detailed browser delivery is deployed in v0.27: [contract](spec/conversation-delivery.md).
+- Retry diagnostics candidate: [error display, redaction and reconnect contract](spec/conversation-delivery.md#retry-error-details), Server [PR #180](https://github.com/awangs1986/pi-coffee-server/pull/180).
 - Same-VM migration and rollback: [runbook/evidence](deployment/same-vm-migration.md).
 - Native CLI version qualification: [procedure](deployment/native-cli-qualification.md).
 

@@ -54,6 +54,45 @@ function submit(){q('composer').dispatchEvent(new Event('submit',{cancelable:tru
 async function select(name:string){const row=[...document.querySelectorAll<HTMLElement>('.session-item')].find(n=>n.textContent?.includes(name));expect(row).toBeDefined();row!.click();await tick();}
 const key=(name:string,options:KeyboardEventInit={})=>new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...options});
 
+it('shows retry details and keeps the latest error when switching conversations',async()=>{
+  intercept=url=>url==='/auth/me'?json({auth:true,user:'fixture-user'}):undefined;
+  await boot();await select('Chat A');
+  const ws=sockets.at(-1)!;
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:2,maxAttempts:5,errorMessage:'503 gateway overloaded',additionalDetails:'connection closed'}});
+  await tick();
+  expect(q('thread').textContent).toContain('503 gateway overloaded');
+  expect(q('thread').textContent).toContain('connection closed');
+  await select('Work B');expect(q('thread').textContent).not.toContain('503 gateway overloaded');
+  await select('Chat A');expect(q('thread').textContent).toContain('503 gateway overloaded');
+  sockets.at(-1)!.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:3,maxAttempts:5}});
+  await tick();
+  expect(q('thread').textContent).toContain('Agent 未返回具体错误');
+  expect(q('thread').textContent).not.toContain('503 gateway overloaded');
+});
+
+it('restores and settles retry details when browser storage cannot save them',async()=>{
+  const setItem=Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(function(this:Storage,key,value){
+    if(key.startsWith('pi-coffee.retry-error'))throw new DOMException('Full','QuotaExceededError');
+    return setItem.call(this,key,value);
+  });
+  await boot();
+  const ws=sockets.at(-1)!;
+  ws.receive({type:'opened',sessionId:chat.id,engine:'pi',state:{isStreaming:true},
+    lastRetryError:{attempt:1,maxAttempts:3,active:false,errorMessage:'failure in an earlier run'}});
+  ws.receive({type:'history',sessionId:chat.id,entries:[]});
+  await tick();
+  expect(q('thread').textContent).toContain('最近一次重试（1/3）');
+  expect(q('thread').textContent).toContain('failure in an earlier run');
+  expect(q('thread').textContent).not.toContain('正在重试');
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:2,maxAttempts:3,errorMessage:'failure in this run'}});
+  expect(q('thread').textContent).toContain('正在重试（2/3）');
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'agent_settled'}});
+  await tick();
+  expect(q('thread').textContent).toContain('最近一次重试（2/3）');
+  expect(q('thread').textContent).not.toContain('正在重试');
+});
+
 it('keeps a delayed task creation from selecting over another task',async()=>{
   const gate=deferred();intercept=(_url,b)=>b?.action==='conversation'?gate.promise:undefined;
   await boot(null);type('First task');submit();await tick();await select('Work B');

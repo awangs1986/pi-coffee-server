@@ -1,3 +1,4 @@
+import {retryErrorDetails} from './retry-error.js';
 import {automatedConversationRequest} from '../shared/conversation-relay.js';
 import {RecentHistoryPager} from './recent-history.js';
 import {QueueStore} from './queue-store.js';
@@ -9,6 +10,7 @@ import type {
   ExtensionInfo,
   ImageInput,
   JsonValue,
+  RetryErrorDetails,
   ServerFrame,
   SessionState,
   SessionStats,
@@ -35,6 +37,7 @@ export interface HostSessionOptions {
   onHistory?: (id:string,history:PiHistory)=>Promise<void>;
   /** Record each Host-started turn before native delivery, including queued turns. */
   onEvent?: (id:string,event:JsonValue)=>void;
+  onRetryError?: (id:string,details:RetryErrorDetails)=>void;
   onCommand?:(id:string,requestId:string,state:"accepted"|"delivering"|"running"|"settled"|"uncertain"|"cancelled",mode?:string,text?:string)=>Promise<unknown>;
   onRun?: (id:string,state:"running"|"interrupted",requestId?:string)=>Promise<void>;
   /** Called when a run starts or settles (the conversation list's running flag / counts change). */
@@ -78,6 +81,8 @@ export class HostSession {
   private readonly onHistory?: (id:string,history:PiHistory)=>Promise<void>;
   private readonly onRun?: HostSessionOptions["onRun"];
   private readonly onEvent?: HostSessionOptions["onEvent"];
+  private readonly onRetryError?: HostSessionOptions["onRetryError"];
+  private retryError?: RetryErrorDetails & {active:boolean};
   private readonly onCommand?:HostSessionOptions["onCommand"];
   private readonly runCommands=new Set<string>();
   private deliveryGeneration=0;
@@ -142,7 +147,7 @@ export class HostSession {
     this.onIdle = options.onIdle;
     this.completionForHistory=options.completionForHistory;
     this.onHistory=options.onHistory;
-    this.onRun=options.onRun;this.onEvent=options.onEvent;this.onCommand=options.onCommand;
+    this.onRun=options.onRun;this.onEvent=options.onEvent;this.onRetryError=options.onRetryError;this.onCommand=options.onCommand;
     this.onLifecycle = options.onLifecycle;
     this.externalPollMs = Math.max(0, options.externalPollMs ?? 3000);
   }
@@ -223,6 +228,10 @@ export class HostSession {
 
   get currentState(): SessionState {
     return { ...this.state, isStreaming: this.hasActiveRun, isCompacting: this.compacting };
+  }
+
+  get latestRetryError() {
+    return this.retryError && {...this.retryError, active:this.retryError.active && this.hasActiveRun};
   }
 
   get currentCursor(): number {
@@ -588,7 +597,16 @@ export class HostSession {
   }
 
   private handlePiEvent(event: unknown): void {
-    const safeEvent = toJsonValue(event);
+    let safeEvent = toJsonValue(event);
+    if (isRecord(safeEvent) && safeEvent.type === 'auto_retry_start') {
+      const details = retryErrorDetails(safeEvent);
+      this.retryError = {...details,active:true};
+      safeEvent = {type:'auto_retry_start',...details};
+      try { this.onRetryError?.(this.id,details); } catch { /* Diagnostics are optional. */ }
+    } else if (this.retryError?.active && isRecord(safeEvent) &&
+      ['auto_retry_end','agent_start','run_started','agent_settled','run_completed','agent_interrupted','run_interrupted'].includes(String(safeEvent.type))) {
+      this.retryError = {...this.retryError,active:false};
+    }
     try{this.onEvent?.(this.id,safeEvent);}catch{/* Display ingestion must never interrupt native execution. */}
     const runPhase=isRecord(safeEvent)?runLifecycle(safeEvent.type):undefined;
     if(runPhase){
@@ -698,7 +716,7 @@ export class HostSessionRegistry {
 
   async supportsDispatchCorrelation(id:string){return await this.factory.supportsDispatchCorrelation?.(id)??false;}
   async readRunEvidence(id:string,runId?:string){return await this.sessions.get(id)?.readRunEvidence(runId)??await this.factory.readRunEvidence?.(id,runId)??{supported:false,freshness:'unknown' as const,state:'uncertain' as const,reason:'Engine has no verified passive run evidence capability'};}
-  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; onCommand?:HostSessionOptions["onCommand"]; onEvent?:HostSessionOptions["onEvent"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
+  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; onCommand?:HostSessionOptions["onCommand"]; onEvent?:HostSessionOptions["onEvent"]; onRetryError?:HostSessionOptions["onRetryError"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
     this.factory = options.factory;
     this.eventBufferSize = options.eventBufferSize ?? 256;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 10 * 60 * 1000;
@@ -738,7 +756,7 @@ export class HostSessionRegistry {
       completionForHistory:this.options.runStatuses?async id=>{const metadata=(await this.options.runStatuses!()).get(id);return metadata?.runStatus==='settled'?metadata.completionId??null:null;}:undefined,
       onHistory:this.options.onHistory,
       onRun:this.options.onRun,
-      onEvent:this.options.onEvent,onCommand:this.options.onCommand,
+      onEvent:this.options.onEvent,onRetryError:this.options.onRetryError,onCommand:this.options.onCommand,
     });
     this.sessions.set(session.id, session);
     return session;
