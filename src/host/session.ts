@@ -26,6 +26,7 @@ export interface HostSessionOptions {
   completionForHistory?:(id:string)=>Promise<string|null>;
   turnInstructions?:(id:string)=>Promise<string|undefined>;
   runnerGuidance?:(id:string)=>Promise<{revision:string;text?:string}|undefined>;
+  resolveWorkPromptLinks?:(id:string,text:string)=>Promise<string>;
   id?: string;
   factory: PiSessionFactory;
   eventBufferSize?: number;
@@ -69,6 +70,7 @@ export class HostSession {
   private queueLoaded=false;
   private readonly turnInstructions?:HostSessionOptions['turnInstructions'];
   private readonly runnerGuidance?:HostSessionOptions['runnerGuidance'];
+  private readonly resolveWorkPromptLinks?:HostSessionOptions['resolveWorkPromptLinks'];
   private runnerRevision?:string;
   private readonly factory: PiSessionFactory;
   private readonly eventBufferSize: number;
@@ -129,7 +131,7 @@ export class HostSession {
             if(queuedRequestId)await this.onCommand?.(this.id,queuedRequestId,"delivering","steer",text);
             this.assertDelivery(generation);
             if(queuedRequestId)this.runCommands.add(queuedRequestId);
-            await this.deliverWithRunnerGuidance(text,value=>this.ready().steer(value,images),generation);
+            await this.deliverWithRunnerGuidance(text,value=>this.ready().steer(value,images),generation,queuedRequestId);
           }catch(error){if(queuedRequestId)void this.onCommand?.(this.id,queuedRequestId,error instanceof DeliveryCancelledError?"cancelled":"uncertain").catch(()=>undefined);throw error;}
           return;
         }
@@ -137,6 +139,7 @@ export class HostSession {
       },changed:()=>{this.onEvent?.(this.id,{type:"sync_metadata",metadata:{queue:this.inputs.items.map(item=>({id:item.id,revision:item.revision,status:item.status,imageCount:item.imageCount}))}});for(const sink of this.sinks)sink.send(this.queueFrame);this.onLifecycle?.(this);}
     });
     this.factory = options.factory;
+    this.resolveWorkPromptLinks=options.resolveWorkPromptLinks;
     this.eventBufferSize = Math.max(1, options.eventBufferSize ?? 256);
     this.idleTimeoutMs = Math.max(0, options.idleTimeoutMs ?? 0);
     this.onIdle = options.onIdle;
@@ -308,7 +311,7 @@ export class HostSession {
     try {
       await this.onCommand?.(this.id,requestId,"delivering","prompt",text);this.assertDelivery(generation);this.runCommands.add(requestId);
       if(this.turnInstructions){const instruction=await this.turnInstructions(this.id).catch(()=>undefined);this.assertDelivery(generation);await this.ready().setTurnInstructions?.(instruction).catch(()=>undefined);this.assertDelivery(generation);}
-      await this.deliverWithRunnerGuidance(text,value=>this.ready().prompt(value,images,requestId.startsWith("mishu-dispatch-")?{runId:requestId}:undefined),generation);
+      await this.deliverWithRunnerGuidance(text,value=>this.ready().prompt(value,images,requestId.startsWith("mishu-dispatch-")?{runId:requestId}:undefined),generation,requestId);
     } catch (error) {
       this.releaseReservation(requestId);
       this.runCommands.delete(requestId);
@@ -321,8 +324,13 @@ export class HostSession {
     }
   }
 
-  private async deliverWithRunnerGuidance(text:string,deliver:(value:string)=>Promise<void>,generation:number){
-    const guidance=!text.trimStart().startsWith('/')?await this.runnerGuidance?.(this.id):undefined;
+  private async deliverWithRunnerGuidance(text:string,deliver:(value:string)=>Promise<void>,generation:number,requestId?:string){
+    const isPrompt=!text.trimStart().startsWith('/');
+    if(isPrompt&&requestId&&!automatedConversationRequest(requestId)&&this.resolveWorkPromptLinks&&/https?:\/\//i.test(text)){
+      text=await this.resolveWorkPromptLinks(this.id,text).catch(()=>text);
+      this.assertDelivery(generation);
+    }
+    const guidance=isPrompt?await this.runnerGuidance?.(this.id):undefined;
     this.assertDelivery(generation);
     const changed=guidance&&guidance.revision!==this.runnerRevision;
     await deliver(changed&&guidance.text?text+'\n\n'+guidance.text:text);
@@ -343,7 +351,7 @@ export class HostSession {
         if(requestId)await this.onCommand?.(this.id,requestId,"delivering","steer",text);
         this.assertDelivery(generation);
         if(requestId)this.runCommands.add(requestId);
-        await this.deliverWithRunnerGuidance(text,value=>this.ready().steer(value,images),generation);
+        await this.deliverWithRunnerGuidance(text,value=>this.ready().steer(value,images),generation,requestId);
       }else await this.inputs.add(text, images,requestId,onQueued);
     }catch(error){if(requestId)void this.onCommand?.(this.id,requestId,error instanceof DeliveryCancelledError?"cancelled":"uncertain").catch(()=>undefined);throw error;}
   }
@@ -698,7 +706,7 @@ export class HostSessionRegistry {
 
   async supportsDispatchCorrelation(id:string){return await this.factory.supportsDispatchCorrelation?.(id)??false;}
   async readRunEvidence(id:string,runId?:string){return await this.sessions.get(id)?.readRunEvidence(runId)??await this.factory.readRunEvidence?.(id,runId)??{supported:false,freshness:'unknown' as const,state:'uncertain' as const,reason:'Engine has no verified passive run evidence capability'};}
-  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; onCommand?:HostSessionOptions["onCommand"]; onEvent?:HostSessionOptions["onEvent"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
+  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; resolveWorkPromptLinks?:HostSessionOptions['resolveWorkPromptLinks']; onCommand?:HostSessionOptions["onCommand"]; onEvent?:HostSessionOptions["onEvent"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
     this.factory = options.factory;
     this.eventBufferSize = options.eventBufferSize ?? 256;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 10 * 60 * 1000;
@@ -739,6 +747,7 @@ export class HostSessionRegistry {
       onHistory:this.options.onHistory,
       onRun:this.options.onRun,
       onEvent:this.options.onEvent,onCommand:this.options.onCommand,
+      resolveWorkPromptLinks:this.options.resolveWorkPromptLinks,
     });
     this.sessions.set(session.id, session);
     return session;

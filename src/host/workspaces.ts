@@ -1,3 +1,4 @@
+import {resolveGiteaWorkLinks} from './gitea-work-links.js';
 import {writeForkHistory} from './fork-evidence.js';
 import {acquireFileLease} from './linux-file-lease.js';
 import {preparationBudget,preparationExecution,checkPreparation} from './preparation-execution.js';
@@ -820,6 +821,18 @@ export class Workspaces {
       c.creationState='failed';c.creationError=`Creation failed; retained directory: ${cwd}. ${error instanceof Error ? error.message.slice(0,500) : 'Inspect before retrying'}`;await this.save();throw new Error(c.creationError);
     }
   },()=>this.conversationLock(id));}
+  async resolveWorkPromptLinks(id:string,text:string):Promise<string> {
+    if(!/https?:\/\//i.test(text))return text;
+    const task=await this.lookup(id);
+    if(task?.workspaceKind!=='project'||task.archived||task.workspaceRemoved)return text;
+    const project=this.state.projects.find(item=>item.id===task.projectId);
+    if(project?.forge!=='gitea'||!project.repoUrl)return text;
+    const refs=new Set([task.startBranch,task.branch].filter((ref):ref is string=>Boolean(ref)));
+    return resolveGiteaWorkLinks(text,project.repoUrl,refs,async path=>{
+      if(!displayPath(path))return false;
+      try{return (await stat(await this.file(id,path))).isFile();}catch{return false;}
+    });
+  }
   async cwd(id:string) { const c=await this.lookup(id);if(!c)throw new Error('Create a task before prompting');if(c.archived || c.workspaceRemoved)throw new Error('Restore the archived conversation first (pending deletion cannot be resumed)');return this.checkDirectory(c); }
   async markRun(id:string, runState:"running"|"idle"|"interrupted",requestId?:string) {return this.mutate(async()=>{
     const c=this.state.conversations.find(c=>c.id===id);if(!c)return;

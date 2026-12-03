@@ -965,7 +965,9 @@ export class HostServer {
           socket.send({v:1,type:'answer_deliveries_changed',sessionId:id});
         }
       }) : undefined;
-      const registry = new HostSessionRegistry({turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onEvent:(id,event)=>{
+      const registry = new HostSessionRegistry({
+        resolveWorkPromptLinks:scope.workspaces?(id,text)=>scope.workspaces!.resolveWorkPromptLinks(id,text):undefined,
+        turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onEvent:(id,event)=>{
         const delivery = answerDeliveries?.observe(id, event);
         if (delivery) void this.trackBackground(delivery);
         index?.event(id,event);mishu?.event(id,event);

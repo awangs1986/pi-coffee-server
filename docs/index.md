@@ -164,6 +164,7 @@ Start with [the repository map](../REPOSITORIES.md) before choosing a source dir
 
 - Source reconciliation or release: [comparison and acceptance](reviews/repository-unification-20260927.md), [AGENTS.md](../AGENTS.md), [BACKLOG.md](../BACKLOG.md).
 - Product workbench: [Arena navigation](spec/arena-navigation.md), [Context Usage](spec/context-usage.md), [task directories](spec/conversation-workspaces.md), [upgrade-safe task bundles](spec/task-storage.md), [Skills](spec/skill-management.md).
+- [Gitea file links in Work](spec/gitea-workspaces.md#resolve-file-links-inside-the-bound-gitea-work-repository) resolve the configured repository address and offer safe checkout paths.
 - Existing Gitea repository picker: [contract](spec/gitea-workspaces.md#existing-gitea-repository-selection-2026-09-30), [Server #5](https://github.com/awangs1986/pi-coffee-server/issues/5).
 - Code forges: [Gitea workspaces](spec/gitea-workspaces.md) [GitHub projects](adr/0022-github-work-projects.md), and [current per-user GitHub authorization](spec/github-accounts.md), which supersedes shared-token policy.
 - Diff panel: [@pierre/diffs renderer, per-file loading and line comments](adr/0023-pierre-diff-renderer.md); layout and behavior in [Arena navigation](spec/arena-navigation.md#diff).

@@ -127,6 +127,22 @@ keeps the draft intact. A response arriving after navigation must not change the
 new selection. The GitHub picker continues to select existing repositories only.
 
 
+## Resolve file links inside the bound Gitea Work repository
+
+Before delivering a browser user's Work message, Host recognizes file links
+under the task's registered Gitea repository. If a same-host, same-scheme link
+omits the configured port, Host uses the repository's canonical port for the
+link. Other hosts, explicit alternate ports, other repositories, Chat, native
+slash commands and automated dispatches keep their original input.
+
+A branch link matching the task's checkout branch or its starting branch gets
+a local file hint only when that file resolves safely inside the task checkout.
+The local checkout can differ from the remote tip. An explicit request for the
+remote version, a different ref, or a missing file uses the task's own Git
+`origin` and existing account-scoped authorization. Resolution performs no
+network request, credentials are not attached to the link, and no additional
+host or port is accepted by the credential helper.
+
 ## GitHub privacy rejection exception — 2026-11-05
 
 [Server #160](https://github.com/awangs1986/pi-coffee-server/issues/160) and the
