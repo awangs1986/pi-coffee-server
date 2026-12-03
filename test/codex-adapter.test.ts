@@ -77,6 +77,52 @@ const text = (events: Event[]) => events
 describe("Codex app-server adapter", () => {
   const benches: Bench[] = [];
   const setup = () => { const b = bench(); benches.push(b); return b; };
+  it('records the native turn response after reconnect, before any start notification',async()=>{
+    const b=setup(),factory=b.factory(),headers={authorization:'Bearer receipt-fixture'};
+    const options={port:0,token:'receipt-fixture',factory,conversationIndexRoot:join(b.root,'index')};
+    let host=new HostServer(options);
+    await host.start();
+    const address=()=> '127.0.0.1:'+host.address().port;
+    const sockets:WebSocket[]=[];
+    const check=<T>(read:()=>T)=>expect.poll(read,{timeout:3000});
+    const attach=async()=>{
+      const ws=new WebSocket('ws://'+address()+'/host',{headers}),frames:any[]=[];
+      ws.on('message',raw=>frames.push(JSON.parse(String(raw))));
+      await once(ws,'open');
+      ws.send(JSON.stringify({v:1,type:'open',sessionId:'receipt-task',nativeProtocol:1}));
+      await check(()=>frames.find(f=>f.type==='history'||f.type==='error')).toMatchObject({type:'history'});
+      return {ws,frames};
+    };
+    const read=async()=>{
+      const response=await fetch('http://'+address()+'/api/conversations/receipt-task/commands?requestId=receipt-request',{headers});
+      expect(response.status).toBe(200);
+      return (await response.json()).commands[0];
+    };
+    try {
+      const first=await attach();
+      // The first completed turn establishes the native history used by a reconnect.
+      first.ws.send(JSON.stringify({v:1,type:'prompt',requestId:'receipt-seed',text:'seed native history'}));
+      await check(()=>first.frames.some(f=>f.event?.type==='agent_settled')).toBe(true);
+      first.ws.send(JSON.stringify({v:1,type:'prompt',requestId:'receipt-request',text:'fixture:receipt-before-start'}));
+      await check(()=>first.frames.find(f=>f.type==='ack'&&f.requestId==='receipt-request')).toBeTruthy();
+      await check(read).toMatchObject({state:'delivering'});
+      expect(await read()).not.toHaveProperty('nativeRunId');
+      const closing=once(first.ws,'close');first.ws.close();await closing;
+      const second=await attach();
+      writeFileSync(join(b.codexHome,'release-receipt-response'),'1');
+      await check(()=>second.frames.find(f=>f.type==='native_prompt_accepted')).toMatchObject({sessionId:'receipt-task',requestId:'receipt-request'});
+      expect(second.frames.some(f=>f.event?.type==='agent_start')).toBe(false);
+      const admitted=await read();
+      expect(admitted).toMatchObject({state:'delivering',nativeRunId:expect.stringMatching(/^turn-/),nativeAcceptedAt:expect.any(String)});
+      expect(JSON.stringify(admitted)).not.toContain('fixture:receipt-before-start');
+      writeFileSync(join(b.codexHome,'release-receipt-turn'),'1');
+      await check(read).toMatchObject({state:'settled',nativeRunId:admitted.nativeRunId});
+      await host.close();
+      host=new HostServer(options);await host.start();
+      expect(await read()).toMatchObject({state:'settled',nativeRunId:admitted.nativeRunId,nativeAcceptedAt:admitted.nativeAcceptedAt});
+    }finally{for(const ws of sockets)ws.close();await host.close();}
+  });
+
   it('keeps the current turn active across a delayed completion for the previous turn',async()=>{
     const b=setup(),session=await b.factory().create({sessionId:'current-turn'}),events=recorder(session);
     await session.prompt('fixture:late-completion');

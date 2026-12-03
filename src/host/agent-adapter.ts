@@ -69,13 +69,16 @@ export interface AgentModels {
   thinkingLevels: string[];
 }
 
+/** Evidence returned by a native prompt RPC. A successful void return carries no native ID. */
+export interface NativePromptAcceptance { nativeRunId: string }
+
 export interface AgentSession {
   /** Reads already observed live evidence without starting or querying a native runtime. */
   readRunEvidence?(runId?:string):AgentRunEvidence|Promise<AgentRunEvidence>;
   backgroundState?(): Promise<{known:boolean;active:number}>;
   /** Stable opt-in instruction slot; never appends another historical message. */
   setTurnInstructions?(instructions:string|undefined):Promise<void>;
-  prompt(text: string, images?: ImageInput[], correlation?:{runId:string}): Promise<void>;
+  prompt(text: string, images?: ImageInput[], correlation?:{runId:string}): Promise<void | NativePromptAcceptance>;
   /** Interrupt a running turn after its current tool calls. */
   steer(text: string, images?: ImageInput[]): Promise<void>;
   /** Queue a message for after the current run finishes. */

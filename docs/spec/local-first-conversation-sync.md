@@ -182,8 +182,19 @@ request, and binding. A matching native start or a matching `pending` /
 `sending` item in the current Host queue also clears it. Host admission does
 not imply the native Agent has started.
 
+For Codex, a successful native RPC with a run ID adds `nativeRunId` and
+`nativeAcceptedAt` to the original command receipt. Record that evidence even
+if the start notification is late, or the Browser has already disconnected.
+The Host publishes a scoped `native_prompt_accepted` event after the write.
+The Browser distinguishes **Host 已收到** from **Codex 已接收** and can recover
+the latter through the same receipt read. It ignores another request or
+binding's evidence. A native acceptance records delivery, while native start
+and settlement still define execution status. A Host restart can mark the
+outcome uncertain without erasing already recorded evidence of native delivery.
+
 When no receipt is available after bounded background checks, or Host reports
-an unclear or cancelled delivery, the Browser offers manual draft recovery.
+an unclear or cancelled delivery without known native acceptance, the Browser
+offers manual draft recovery.
 A failed queue row remains recoverable. Matching transcript text alone is
 insufficient evidence, and the Browser never automatically resends.
 Duplicate IDs are never replayed. The per-conversation receipt cap is 4,096 IDs

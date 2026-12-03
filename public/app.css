@@ -285,7 +285,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 }
 .composer textarea::placeholder { color: var(--text-3); }
 .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 2px var(--space-4) var(--space-3); min-height: 40px; }
-.hint { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hint, .prompt-receipt { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .icon-btn.composer-tool { width: 32px; height: 32px; border-radius: 9px; color: var(--text-2); }
 .icon-btn.composer-tool:hover, .icon-btn.composer-tool[aria-expanded="true"] { background: var(--bg-subtle); color: var(--text); }
 .send, .stop {

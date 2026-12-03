@@ -105,6 +105,9 @@ export class ConversationIndex {
   }
   changes(id:string,args:any) {this.actor(id);return this.request(id,'changes',args);}
   command(id:string,requestId:string,state:string,mode?:string){return this.write(id,'command',{requestId,state,mode});}
+  nativePromptAccepted(id:string,requestId:string,nativeRunId:string) {
+    return this.write(id,'command',{requestId,state:'native_accepted',nativeRunId});
+  }
   commands(id:string,args:any={}){this.actor(id);return this.request(id,'commands',args);}
   content(id:string,args:any) {this.actor(id);return this.request(id,'content',args);}
   /** Synchronous native callbacks enqueue independently of task controls. */

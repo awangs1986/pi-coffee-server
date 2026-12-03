@@ -40,7 +40,7 @@ import { CodexAppServer, type Json, type Obj, type PendingServerRequest } from "
 import { countMessages, projectTurns, toIso, toolCallOf, toolResultOf, toUserInput } from "./codex/translate.js";
 import { readCodexHistory } from "./codex/history.js";
 import { unknownHistory } from "./native/history-source.js";
-import type { AgentHistoryRead } from "./agent-adapter.js";
+import type { AgentHistoryRead, NativePromptAcceptance } from "./agent-adapter.js";
 
 export { projectTurns } from "./codex/translate.js";
 
@@ -847,7 +847,7 @@ class CodexSession implements PiSession {
     this.settings.mishuRoleApplied=true;return {};
   }
 
-  async prompt(text: string, images?: ImageInput[]): Promise<void> {
+  async prompt(text: string, images?: ImageInput[]): Promise<NativePromptAcceptance | undefined> {
     if(this.settings.allowedModels&&!this.settings.allowedModels.includes(this.model??''))throw Error('Choose a model enrolled in the protected provider transport');
     const command=/^\/(review|init|plan|recap)(?:\s+([\s\S]*))?$/.exec(text.trim());
     if(/^\/[a-z][a-z0-9-]*(?:\s|$)/i.test(text.trim())&&!command)throw Error("Native command requires the Web command dispatcher; no prompt was sent");
@@ -876,12 +876,14 @@ class CodexSession implements PiSession {
       ...(this.settings.preparation?{sandboxPolicy:{type:'readOnly',networkAccess:false},approvalPolicy:'never'}:{}),
     }) as Obj;
     const turn = result.turn as Obj | undefined;
-    if (revision === this.turnRevision && turn && typeof turn.id === "string") {this.activeTurnId = turn.id;this.tracking.start(turn.id);}
+    if (typeof turn?.id !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(turn.id)) return;
+    if (revision === this.turnRevision) {this.activeTurnId = turn.id;this.tracking.start(turn.id);}
+    return {nativeRunId:turn.id};
   }
 
   async steer(text: string, images?: ImageInput[]): Promise<void> {
     if(this.asyncQuestion)throw new Error('Answer or cancel the pending question before inserting another instruction');
-    if (this.activeTurnId === undefined) return this.prompt(text, images);
+    if (this.activeTurnId === undefined) { await this.prompt(text, images); return; }
     await this.server.request("turn/steer", {
       threadId: this.threadId,
       input: await this.input(text, images),
@@ -893,7 +895,7 @@ class CodexSession implements PiSession {
   validateFollowUp(text:string){if(/^\/[a-z][a-z0-9-]*(?:\s|$)/i.test(text.trim()))throw Error("Native command cannot be queued as conversational input");return Promise.resolve();}
   async followUp(text: string, images?: ImageInput[]): Promise<void> {
     await this.validateFollowUp(text);
-    if (!this.streaming) return this.prompt(text, images);
+    if (!this.streaming) { await this.prompt(text, images); return; }
     this.followUps.push({ text, ...(images === undefined ? {} : { images }) });
     this.emit({ type: "queue_update", steering: [], followUp: this.followUps.map((item) => item.text) });
   }

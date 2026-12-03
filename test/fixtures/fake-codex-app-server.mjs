@@ -400,8 +400,11 @@ rl.on("line", (line) => {
       if (!thread) return fail("no such thread");
       if (active.has(thread.id)) return fail("turn already active");
       const turnId = uid("turn");
-      reply({ turn: { id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: null, completedAt: null, durationMs: null } });
-      void runTurn(thread, params.input, { turnId, model: params.model, effort: params.effort,collaborationMode:params.collaborationMode });
+      const acknowledge=()=>reply({ turn: { id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: null, completedAt: null, durationMs: null } });
+      const launch=()=>runTurn(thread,params.input,{turnId,model:params.model,effort:params.effort,collaborationMode:params.collaborationMode});
+      if(params.input.some(part=>part.type==='text'&&part.text==='fixture:receipt-before-start')){
+        void waitTrackingGate('release-receipt-response').then(acknowledge).then(()=>waitTrackingGate('release-receipt-turn')).then(launch);
+      }else{acknowledge();void launch();}
       return;
     }
     case "turn/steer": {

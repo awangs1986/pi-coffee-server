@@ -149,10 +149,23 @@ function dispatch(db:DatabaseSync,action:string,a:any):any {
       }else {
         if(!previous)fail('unknown_command');command=JSON.parse(String(previous.body));
         if(command.bindingEpoch!==c.bindingEpoch)fail('reset_required',c,a.id);
-        if(!['delivering','running','settled','uncertain','cancelled'].includes(a.state))fail('invalid_command_state');
-        // Late native starts cannot undo an already observed settlement.
-        if(['settled','cancelled'].includes(command.state)&&command.state!==a.state)return;
-        command.state=a.state;command.updatedAt=now;db.prepare('UPDATE commands SET body=? WHERE id=?').run(JSON.stringify(command),a.requestId);
+        if(a.state==='native_accepted'){
+          if(typeof a.nativeRunId!=='string'||!/^[a-zA-Z0-9._:-]{1,128}$/.test(a.nativeRunId))fail('invalid_native_run_id');
+          if(!['delivering','running','settled','uncertain'].includes(command.state))fail('native_receipt_not_expected',c,a.id);
+          if(command.nativeRunId){
+            if(command.nativeRunId!==a.nativeRunId)fail('native_receipt_conflict',c,a.id);
+            return;
+          }
+          command.nativeRunId=a.nativeRunId;
+          command.nativeAcceptedAt=now;
+        }else{
+          if(!['delivering','running','settled','uncertain','cancelled'].includes(a.state))fail('invalid_command_state');
+          // Late native starts cannot undo an already observed settlement.
+          if(['settled','cancelled'].includes(command.state)&&command.state!==a.state)return;
+          command.state=a.state;
+        }
+        command.updatedAt=now;
+        db.prepare('UPDATE commands SET body=? WHERE id=?').run(JSON.stringify(command),a.requestId);
       }
       operation(db,c,'setMetadata','$command',c.headRevision,{command});
     },a.retainBytes);return {...identity(current,a.id),command};

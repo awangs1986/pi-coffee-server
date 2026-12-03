@@ -94,8 +94,18 @@ try{
   await page.clock.runFor(22000);
   if(await page.getByText('请求交付状态尚不确定',{exact:false}).count())throw Error('A durable Host acceptance still showed a resend recovery card');
   if(frames.filter(frame=>frame.type==='prompt').length!==1)throw Error('Lost acknowledgement replayed a prompt');
+  const receipt=page.locator('#prompt-receipt');
+  await page.getByText('Host 已收到',{exact:true}).waitFor({timeout:3000});
+  const activeSocket=[...wsServer.clients].find(ws=>ws.taskId==='a'&&ws.readyState===1);
+  if(!activeSocket)throw Error('No reopened task socket');
+  const nativeReceipt={v:1,type:'native_prompt_accepted',sessionId:'a',bindingEpoch:'binding-a'};
+  activeSocket.send(JSON.stringify({...nativeReceipt,requestId:'other-request'}));
+  await page.clock.runFor(100);
+  if((await receipt.textContent())!=='Host 已收到')throw Error('Unrelated native receipt changed the status');
+  activeSocket.send(JSON.stringify({...nativeReceipt,requestId:lostPromptId}));
+  await page.getByText('Codex 已接收',{exact:true}).waitFor({timeout:3000});
   if(errors.length)throw Error(JSON.stringify(errors));
-  const result={pass:true,transport:'synthetic HTTP/WS',browser:browser.version(),cachedCatalogLocked:true,forkSurvivesHeartbeat:true,silenceReconnects:true,draftPreserved:true,workerReceiptConfirmed:true,errors};
+  const result={pass:true,transport:'synthetic HTTP/WS',browser:browser.version(),cachedCatalogLocked:true,forkSurvivesHeartbeat:true,silenceReconnects:true,draftPreserved:true,workerReceiptConfirmed:true,nativeAdmissionSeparated:true,errors};
   await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify({...result,evidence}));
 }finally{
   await browser?.close();for(const ws of wsServer.clients)ws.terminate();await new Promise(resolve=>wsServer.close(resolve));

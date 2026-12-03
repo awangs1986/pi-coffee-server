@@ -972,6 +972,13 @@ export class HostServer {
         const admit=speech?.event(id,event);
         const status=event&&typeof event==='object'&&!Array.isArray(event)?runLifecycle(event.type):undefined;
         if(status&&scope.workspaces)void this.trackBackground(scope.workspaces.recordRunStatus(id,status)).then(async()=>{await admit?.().catch(()=>undefined);this.broadcastSessions(slot);},()=>console.warn('Run status could not be saved'));
+      },onNativePromptAccepted:async(id,requestId,nativeRunId)=>{
+        if(!index)return;
+        await this.trackBackground(index.nativePromptAccepted(id,requestId,nativeRunId).then(receipt=>{
+          for(const socket of this.sockets) {
+            if(socket.user===user&&socket.sessionId===id)socket.send({v:1,type:'native_prompt_accepted',sessionId:id,requestId,bindingEpoch:receipt.bindingEpoch});
+          }
+        }));
       },onCommand:async(id,requestId,state,mode,text)=>{if (state==='cancelled'||state==='uncertain') answerDeliveries?.cancel(id,requestId);
         await mishu?.command(id,requestId,state,mode,text);await index?.command(id,requestId,state,mode);
         if (state==='delivering' && mode==='prompt') await answerDeliveries?.begin(id,requestId).catch(()=>undefined);}, ...(scope.workspaces ? {runStatuses:()=>scope.workspaces!.runStatuses(),onHistory:async(id,history)=>{await scope.workspaces!.exportHistory(id,history);index?.scheduleAudit(id,true);},onRun:async(id,state,requestId)=>{await this.trackBackground(scope.workspaces!.markRun(id,state,requestId));}} : {}) });
@@ -1402,6 +1409,7 @@ class HostSocket implements SessionSink {
   get sessionId():string|undefined {return this.session?.id;}
 
   send(frame: ServerFrame): void {
+    if(frame.type==='native_prompt_accepted'&&this.bindingEpoch&&frame.bindingEpoch!==this.bindingEpoch)return;
     if(this.syncProtocol===2&&frame.type==='event'&&frame.event&&typeof frame.event==='object'&&!Array.isArray(frame.event)&&isTranscriptEvent(frame.event))return;
     if(['history','event'].includes(frame.type))frame={...frame,displayMode:this.displayMode} as ServerFrame;
     if(this.displayMode==='compact'){

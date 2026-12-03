@@ -18,7 +18,7 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
    const query=new URL(url,'http://fixture').searchParams;
    return new Response(JSON.stringify({
     userScope:receiptState==='foreign'?'other-owner':authUser,conversationId:decodeURIComponent(receiptRoute[1]),bindingEpoch:'binding-1',
-    commands:receiptState==='missing'?[]:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState}],
+    commands:receiptState==='missing'?[]:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState==='native-uncertain'?'uncertain':receiptState,...(receiptState==='native-uncertain'?{nativeRunId:'native-1',nativeAcceptedAt:'2026-12-03T00:00:00.000Z'}:{})}],
    }));
   }
   if(url==='/auth/me'&&authUser)return {ok:true,status:200,json:async()=>({auth:true,user:authUser})};
@@ -975,7 +975,7 @@ it.each(['pi','codex'])('preserves an unacknowledged %s message after disconnect
  const recover=[...document.querySelectorAll<HTMLButtonElement>('#thread button')].find(b=>b.textContent==='恢复到输入框');expect(recover).toBeDefined();recover!.click();
  expect(prompt.value).toBe('Do not lose this instruction');expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
-it.each(['running','settled','live','accepted','delivering','uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
+it.each(['running','settled','live','accepted','delivering','uncertain','native-uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
  const app=await setup(false,false,true,false,'own-coffee',undefined,false,receiptState);
  document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
@@ -992,7 +992,8 @@ it.each(['running','settled','live','accepted','delivering','uncertain','foreign
  await vi.advanceTimersByTimeAsync(6500);
  const thread=document.querySelector('#thread')!;
  expect(thread.textContent).toContain('继续');
- expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live','accepted','delivering'].includes(receiptState));
+ expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live','accepted','delivering','native-uncertain'].includes(receiptState));
+ if(receiptState==='native-uncertain')expect(document.querySelector('#prompt-receipt')?.textContent).toBe('Codex 已接收');
  expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
 

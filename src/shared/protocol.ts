@@ -326,6 +326,13 @@ export type ServerFrame = (
     }
   | {
       v: typeof PROTOCOL_VERSION;
+      type: "native_prompt_accepted";
+      sessionId: string;
+      requestId: string;
+      bindingEpoch: string;
+    }
+  | {
+      v: typeof PROTOCOL_VERSION;
       type: "ack";
       operation: AckOperation;
       requestId?: string;
