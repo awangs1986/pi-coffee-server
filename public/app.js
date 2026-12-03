@@ -324,23 +324,34 @@ function belongsToOpenPrompt(item) {
     (!item.bindingEpoch||item.bindingEpoch===activeBindingEpoch);
 }
 function verifyUncertainPrompt(id,item) {
-  if(!item.checkReceipt||!item.user||!opened||!belongsToOpenPrompt(item))return false;
+  if(!item.checkReceipt||!item.user||!opened||item.task!==activeId||item.user!==currentUser||
+    item.recoveryGeneration!==activeRecoveryGeneration)return false;
   const epoch=connectionEpoch,binding=activeBindingEpoch;
+  if(item.bindingEpoch&&binding&&item.bindingEpoch!==binding)return false;
   if(item.receiptEpoch===epoch)return item.receiptPending;
   item.receiptEpoch=epoch;item.receiptPending=true;
-  const current=()=>connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
+  const current=()=>opened&&connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
     activeRecoveryGeneration===item.recoveryGeneration&&activeBindingEpoch===binding&&promptOutbox.get(id)===item;
   void (async()=>{
     try {
-      let receipt=await conversationRepository.commandReceipt(item.task,id,binding);
-      if(current()&&(!receipt||['accepted','delivering'].includes(receipt.state))){
-        // The original socket may close while Host is still committing acceptance.
-        await new Promise(resolve=>setTimeout(resolve,400));
-        if(current())receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      for(const delay of [0,400,1600,4000]){
+        if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+        if(!current())return;
+        try {
+          // A reconnect may fall back to legacy history, but the receipt must
+          // still match the original binding when the browser knows it.
+          const receipt=await conversationRepository.commandReceipt(item.task,id,item.bindingEpoch||binding);
+          if(!current())return;
+          if(['accepted','delivering','running','settled'].includes(receipt?.state)){
+            confirmPromptDelivery(id);
+            return;
+          }
+          if(receipt?.state==='uncertain'||receipt?.state==='cancelled')return;
+        }catch(error){
+          if(!current()||['unauthorized','stale_receipt','stale_scope','reset_required','not_found'].includes(error?.code))return;
+        }
       }
-      if(current()&&['running','settled'].includes(receipt?.state))confirmPromptDelivery(id);
-    }catch { /* Keep the recovery copy when its receipt is unavailable. */ }
-    finally{
+    }finally{
       if(item.receiptEpoch===epoch)item.receiptPending=false;
       if(current())renderUncertainPrompts();
     }
@@ -350,6 +361,7 @@ function verifyUncertainPrompt(id,item) {
 function renderUncertainPrompts(){
   for(const [id,item] of promptOutbox){
     if(item.user!==currentUser||item.task!==activeId||!item.uncertain)continue;
+    if(item.checkReceipt&&!opened&&(connected||connectionAuthEpoch===connectionEpoch))continue;
     if(verifyUncertainPrompt(id,item)||item.card?.isConnected)continue;
     const recovery=pushNote('请求交付状态尚不确定，不会自动重发。请核查历史后再决定是否重试。',true);recovery.cacheOmit=true;
     const card=recovery.node;
