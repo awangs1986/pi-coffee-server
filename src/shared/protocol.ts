@@ -8,6 +8,13 @@
  */
 
 export const PROTOCOL_VERSION = 1 as const;
+export interface RetryErrorDetails {
+  attempt: number;
+  maxAttempts: number;
+  errorMessage?: string;
+  additionalDetails?: string;
+}
+
 export const MAX_FRAME_BYTES = 1024 * 1024;
 // Encoded frames remain capped at 1 MiB, including UTF-8, JSON and images.
 // A separate 64 Ki-character ceiling rejected valid long context/code pastes.
@@ -305,7 +312,7 @@ export type ServerFrame = (
   | {
       v: typeof PROTOCOL_VERSION;
       type: "opened";
-      lastRetryError?: {attempt:number;maxAttempts:number;errorMessage?:string;additionalDetails?:string};
+      lastRetryError?: RetryErrorDetails & { active?: boolean };
       recoveryGeneration?:string;
       syncProtocol?: 2;
       displayMode?: "compact" | "detailed";

@@ -651,23 +651,62 @@ describe("Host WebSocket seam", () => {
   it('forwards and restores redacted retry details after Host restart',async()=>{
     const root=mkdtempSync(join(tmpdir(),'coffee-retry-host-')),factory=new FakeFactory(),workspaceRoot=join(root,'projects');
     const ws=new Workspaces(workspaceRoot);const conversation=await ws.createChatConversation('retry');
-    const start=async(workspaces:Workspaces)=>{server=new HostServer({port:0,host:'127.0.0.1',factory,workspaces});await server.start();};
+    const start=async(workspaces:Workspaces)=>{server=new HostServer({port:0,host:'127.0.0.1',token:'retry-test',factory,workspaces});await server.start();};
+    const headers={authorization:'Bearer retry-test'};
+    const connectRetry=async()=>{const ws=new WebSocket(`ws://127.0.0.1:${server!.address().port}/host`,{headers});await once(ws,'open');return ws;};
     let socket:WebSocket|undefined;
     try {
-      await start(ws);socket=await connect(server!.address().port);let frames=new FrameQueue(socket);
+      await start(ws);socket=await connectRetry();let frames=new FrameQueue(socket);
       socket.send(encodeFrame({v:1,type:'open',sessionId:conversation.id}));await frames.next();await frames.next();
-      factory.sessions.get(conversation.id)!.emitRetry({type:'auto_retry_start',attempt:1,maxAttempts:3,errorMessage:'HTTP 503 Authorization: Bearer fixture-secret'});
+      factory.sessions.get(conversation.id)!.emitRetry({type:'auto_retry_start',attempt:1,maxAttempts:3,providerData:{credential:'fixture-extra'},errorMessage:'HTTP 503 Authorization: Bearer fixture-secret',additionalDetails:'{"client_secret":"fixture-oauth","secret_access_key":"fixture-signing","message":"gateway overloaded"}\n' + '猫😀'.repeat(7000)});
       const event=await frames.next();
       expect(JSON.stringify(event)).toContain('HTTP 503');
-      expect(JSON.stringify(event)).not.toContain('fixture-secret');
-      await expect.poll(async()=>(await ws.lookup(conversation.id))?.lastRetryError?.errorMessage).toContain('[REDACTED]');
+      expect(JSON.stringify(event)).not.toMatch(/fixture-secret|fixture-oauth|fixture-signing|fixture-extra/);
+      expect(JSON.stringify(event)).toContain('gateway overloaded');
+      expect(event).toMatchObject({type:'event',event:{additionalDetails:expect.stringContaining('[内容过长，已截断]')}});
+      const details=(event as {event:{additionalDetails:string}}).event.additionalDetails;
+      expect(Buffer.byteLength(details,'utf8')).toBeLessThanOrEqual(32768);
+      expect(details).not.toContain('�');
+      await expect.poll(async()=>(await ws.latestRetryError(conversation.id))?.errorMessage).toContain('[REDACTED]');
+      const listing=await fetch(`http://127.0.0.1:${server!.address().port}/api/workspace`,{headers});
+      expect(listing.status).toBe(200);
+      const workspace=await listing.json() as {conversations:Array<{id:string}>};
+      expect(workspace.conversations).toContainEqual(expect.objectContaining({id:conversation.id}));
+      expect(JSON.stringify(workspace)).not.toContain('gateway overloaded');
       socket.close();await once(socket,'close');await server!.close();
-      await start(new Workspaces(workspaceRoot));socket=await connect(server!.address().port);frames=new FrameQueue(socket);
+      await start(new Workspaces(workspaceRoot));socket=await connectRetry();frames=new FrameQueue(socket);
       socket.send(encodeFrame({v:1,type:'open',sessionId:conversation.id}));
       const restored=await frames.next();
       expect(restored).toMatchObject({type:'opened',lastRetryError:{attempt:1,errorMessage:expect.stringContaining('HTTP 503')}});
-      expect(JSON.stringify(restored)).not.toContain('fixture-secret');
+      expect(JSON.stringify(restored)).not.toMatch(/fixture-secret|fixture-oauth|fixture-signing|fixture-extra/);
     }finally{socket?.close();await server?.close();server=undefined;rmSync(root,{recursive:true,force:true});}
+  });
+
+  it('reattaches retry details without marking a later run as retrying',async()=>{
+    const factory=new FakeFactory();
+    server=new HostServer({port:0,host:'127.0.0.1',factory});
+    await server.start();
+    const port=server.address().port;
+    const first=await connect(port),frames=new FrameQueue(first);
+    let second:WebSocket|undefined,third:WebSocket|undefined;
+    try {
+      const open={v:1,type:'open',sessionId:'retry-lifecycle'} as const;
+      first.send(encodeFrame(open));
+      await frames.next();await frames.next();
+      const native=factory.sessions.get(open.sessionId)!;
+      native.emitRetry({type:'agent_start'});
+      native.emitRetry({type:'auto_retry_start',attempt:1,maxAttempts:3,errorMessage:'previous failure'});
+      second=await connect(port);
+      const duringRetry=new FrameQueue(second);
+      second.send(encodeFrame(open));
+      expect(await duringRetry.next()).toMatchObject({type:'opened',lastRetryError:{active:true,errorMessage:'previous failure'}});
+      native.emitRetry({type:'agent_settled'});
+      native.emitRetry({type:'agent_start'});
+      third=await connect(port);
+      const laterRun=new FrameQueue(third);
+      third.send(encodeFrame(open));
+      expect(await laterRun.next()).toMatchObject({type:'opened',state:{isStreaming:true},lastRetryError:{active:false,errorMessage:'previous failure'}});
+    }finally{first.close();second?.close();third?.close();}
   });
 
   it('retains completed run status through browser reattachment, idle retirement and Host restart',async()=>{

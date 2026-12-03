@@ -290,10 +290,16 @@ instead of synthesizing an error when none was supplied. Pi retry events retain
 their existing error text. The Browser displays the latest attempt as selectable
 plain text with a copy action and identifies unavailable details explicitly.
 
-Before sending or persisting a retry error, the Host removes common credential
-values and bounds each field to 32 KiB with an explicit truncation marker. The
-latest sanitized error is stored with its owning conversation and included when
-that conversation is opened again. A scoped Browser cache supports immediate
-restoration. A completed run labels the information as the latest retry rather
-than reporting that an inactive run is still retrying. Native retry policy and
-the underlying model request remain unchanged.
+The Host redacts common credentials before display or storage and limits each
+field to 32 KiB of UTF-8, including the truncation marker. Retry notifications
+forward only the attempt counters and sanitized diagnostic fields. The Host
+stores one recent diagnostic per task in private storage outside the workspace
+listing. Only the authenticated conversation's event stream and open response
+return the diagnostic. A record loaded from disk is historical. While a session
+is live, the Host tracks whether that session is still retrying, including when
+the conversation is reopened during a later run.
+
+The Browser retains a small, scope-bound memory cache for immediate restoration.
+This cache is separate from transcript previews and does not write to browser
+storage. Both display modes label completed or superseded retries as historical.
+Native retry policy and the underlying model request remain unchanged.

@@ -70,6 +70,29 @@ it('shows retry details and keeps the latest error when switching conversations'
   expect(q('thread').textContent).not.toContain('503 gateway overloaded');
 });
 
+it('restores and settles retry details when browser storage cannot save them',async()=>{
+  const setItem=Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(function(this:Storage,key,value){
+    if(key.startsWith('pi-coffee.retry-error'))throw new DOMException('Full','QuotaExceededError');
+    return setItem.call(this,key,value);
+  });
+  await boot();
+  const ws=sockets.at(-1)!;
+  ws.receive({type:'opened',sessionId:chat.id,engine:'pi',state:{isStreaming:true},
+    lastRetryError:{attempt:1,maxAttempts:3,active:false,errorMessage:'failure in an earlier run'}});
+  ws.receive({type:'history',sessionId:chat.id,entries:[]});
+  await tick();
+  expect(q('thread').textContent).toContain('最近一次重试（1/3）');
+  expect(q('thread').textContent).toContain('failure in an earlier run');
+  expect(q('thread').textContent).not.toContain('正在重试');
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'auto_retry_start',attempt:2,maxAttempts:3,errorMessage:'failure in this run'}});
+  expect(q('thread').textContent).toContain('正在重试（2/3）');
+  ws.receive({type:'event',sessionId:chat.id,event:{type:'agent_settled'}});
+  await tick();
+  expect(q('thread').textContent).toContain('最近一次重试（2/3）');
+  expect(q('thread').textContent).not.toContain('正在重试');
+});
+
 it('keeps a delayed task creation from selecting over another task',async()=>{
   const gate=deferred();intercept=(_url,b)=>b?.action==='conversation'?gate.promise:undefined;
   await boot(null);type('First task');submit();await tick();await select('Work B');

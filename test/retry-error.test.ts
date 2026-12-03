@@ -8,3 +8,10 @@ it('retains diagnostic text while redacting authentication values',()=>{
  expect(result).toContain('code=503');
  for(const secret of ['secret-value','secret-key','private-value','session=private','private2'])expect(result).not.toContain(secret);
 });
+
+it('omits malformed credential blocks while retaining diagnostic lines',()=>{
+  const result=retryErrorText('HTTP 503\nAuthorization: Digest username="fixture", response="fixture-proof"\n{"client_secret":"fixture-incomplete\nRetry later')!;
+  expect(result).toContain('HTTP 503');
+  expect(result).toContain('Retry later');
+  expect(result).not.toMatch(/fixture-proof|fixture-incomplete/);
+});

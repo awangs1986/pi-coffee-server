@@ -965,14 +965,9 @@ export class HostServer {
           socket.send({v:1,type:'answer_deliveries_changed',sessionId:id});
         }
       }) : undefined;
-      const registry = new HostSessionRegistry({turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onEvent:(id,event)=>{
-        if(event && typeof event==='object' && !Array.isArray(event) && event.type==='auto_retry_start' && scope.workspaces) {
-          const attempt=typeof event.attempt==='number'?event.attempt:1;
-          const maxAttempts=typeof event.maxAttempts==='number'?event.maxAttempts:1;
-          const errorMessage=typeof event.errorMessage==='string'?event.errorMessage:undefined;
-          const additionalDetails=typeof event.additionalDetails==='string'?event.additionalDetails:undefined;
-          void this.trackBackground(scope.workspaces.recordRetryError(id,{attempt,maxAttempts,errorMessage,additionalDetails})).catch(()=>console.warn('Retry error could not be saved'));
-        }
+      const registry = new HostSessionRegistry({turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onRetryError:(id,details)=>{
+        if(scope.workspaces)void this.trackBackground(scope.workspaces.recordRetryError(id,details)).catch(()=>console.warn('Retry error could not be saved'));
+      },onEvent:(id,event)=>{
         const delivery = answerDeliveries?.observe(id, event);
         if (delivery) void this.trackBackground(delivery);
         index?.event(id,event);mishu?.event(id,event);
@@ -1717,6 +1712,7 @@ class HostSocket implements SessionSink {
     // Nothing may yield between that snapshot, attaching and sending its replay.
     const sessionId = frame.sessionId ?? randomUUID();
     const capabilities = await this.factory.capabilities?.(sessionId) ?? capabilitiesFor(engine);
+    const storedRetryError=task ? await this.workspaces?.latestRetryError(task.id) : undefined;
     if (this.closed) return;
     this.displayMode=frame.displayMode??"detailed";this.recentHistory=frame.recentHistory===true;
     let syncPage:any;
@@ -1747,6 +1743,7 @@ class HostSocket implements SessionSink {
     this.session = result.session;this.bindingEpoch=syncPage?.bindingEpoch;this.recoveryGeneration=task?.recoveryReceipt?.operationId;
     this.opened = true;
     const state = result.session.currentState;
+    const lastRetryError=result.session.latestRetryError ?? (storedRetryError && {...storedRetryError,active:false});
     // Attach before replaying. No await occurs between these operations, so a
     // Pi event cannot be delivered to this socket ahead of the opened frame.
     result.session.attach(this);
@@ -1760,7 +1757,7 @@ class HostSocket implements SessionSink {
       sessionId: result.session.id,
       cursor: result.session.currentCursor,
       state,
-      ...(task?.lastRetryError ? {lastRetryError:task.lastRetryError} : {}),
+      ...(lastRetryError ? {lastRetryError} : {}),
     });
     this.send(syncPage?{v:1,type:'history',sessionId:result.session.id,entries:syncPage.entries,leafId:result.history.leafId,truncated:Boolean(syncPage.olderCursor),syncProtocol:2,bindingEpoch:syncPage.bindingEpoch,baseRevision:syncPage.baseRevision,headRevision:syncPage.headRevision,lastSourceCheckAt:syncPage.lastSourceCheckAt,snapshotId:syncPage.snapshotId,olderCursor:syncPage.olderCursor,sourceFreshness:syncPage.sourceFreshness}:{...boundedHistoryFrame(result.session.id, this.displayMode==='compact'?result.history.entries.map(compactEntry).filter(Boolean):result.history.entries, result.history.leafId),completionId:result.completionId,...(result.recentPage?{recentPage:result.recentPage,truncated:Boolean(result.recentPage.olderCursor)}:{})});
     if(syncPage)this.index!.scheduleAudit(sessionId,true);

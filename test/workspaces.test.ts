@@ -25,7 +25,7 @@ describe("Conversation Checkout boundaries",()=>{
       await store.recordRetryError(conversation.id,{attempt:1,maxAttempts:3,errorMessage:'first'});
       await store.recordRetryError(conversation.id,{attempt:2,maxAttempts:3,errorMessage:'HTTP 503',additionalDetails:'server busy'});
       const reopened=new Workspaces(join(root,'store'),{ownerId:'vm-a'});
-      expect((await reopened.lookup(conversation.id))?.lastRetryError).toEqual({attempt:2,maxAttempts:3,errorMessage:'HTTP 503',additionalDetails:'server busy'});
+      expect(await reopened.latestRetryError(conversation.id)).toEqual({attempt:2,maxAttempts:3,errorMessage:'HTTP 503',additionalDetails:'server busy'});
     }finally{await rm(value.root,{recursive:true,force:true});}
   });
   it("reviews committed, dirty and untracked files against the fetched target without exposing private files",async()=>{
