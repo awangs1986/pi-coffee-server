@@ -27,7 +27,7 @@ export function runnerInvocation(runner:Runner,knownHosts:string,operation:Runne
   : (runner.workdir?`cd -- ${sh(runner.workdir)} && `:'')+`sh -lc ${sh(command)}`;
  // Resolve a shell before running the payload. Using the resolved path also
  // works when the SSH login's command lookup cannot launch the bare name.
- const windowsLauncher = String.raw`C:\Windows\System32\cmd.exe /d /s /c "for %P in (powershell.exe pwsh.exe "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" "%ProgramFiles%\PowerShell\7\pwsh.exe") do @if not "%~$PATH:P"=="" ("%~$PATH:P" -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script,'utf16le').toString('base64')} & exit /b) & exit /b 127"`;
+ const windowsLauncher = String.raw`C:\Windows\System32\cmd.exe /d /s /c "for %P in (powershell.exe pwsh.exe "%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe" "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" "%ProgramFiles%\PowerShell\7\pwsh.exe") do @if not "%~$PATH:P"=="" ("%~$PATH:P" -NoLogo -NoProfile -NonInteractive -Command exit 0 >nul 2>&1 & if not errorlevel 1 ("%~$PATH:P" -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script,'utf16le').toString('base64')} & exit /b)) & exit /b 127"`;
  const remote=runner.platform==='windows'?windowsLauncher:script;
  return {program:'ssh',args:[...options,'-p',String(runner.port),'-l',runner.username,'--',runner.host,remote]};
 }

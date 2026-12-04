@@ -19,8 +19,11 @@ purpose cannot be inferred safely. The user confirms a separate SSHME connection
 
 The dialog supports Windows, Linux and macOS. The target must already offer SSH
 (macOS calls this Remote Login). Windows resolves `powershell.exe` first and
-`pwsh.exe` second, then checks their standard install paths if neither is
-found by name. It runs the requested command only once. WSL is optional.
+`pwsh.exe` second, then checks the SSH user's Store execution alias at
+`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe` and the standard install paths.
+Store package directories containing version and architecture are never hardcoded.
+A no-op launch confirms the candidate is usable in the SSH session; only then
+does it run the requested command, once. WSL is optional.
 Linux and macOS use their native POSIX shell over SSH, without WSL. This does not
 change the existing Windows-plus-WSL test-server feature.
 
