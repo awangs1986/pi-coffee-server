@@ -3,17 +3,26 @@ import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runnerInvocation,runRunner} from '../src/host/runner-ssh.js';
+const decodePowerShell=(command:string)=>Buffer.from(command.match(/-EncodedCommand ([A-Za-z0-9+/=]+)/)?.[1]??'','base64').toString('utf16le');
 const runner={id:'test',name:'Test',host:'localhost',port:2222,username:'test',platform:'linux' as const,workdir:"/tmp/a' b"};
 it('quotes POSIX workdirs, encodes PowerShell commands and keeps SFTP paths as individual arguments',()=>{
  const linux=runnerInvocation(runner,'/private/known_hosts',{kind:'exec',command:'printf hello; exit 7'},false);
  expect(linux.args.at(-1)).toBe("cd -- '/tmp/a'\\'' b' && sh -lc 'printf hello; exit 7'");
  expect(linux.args).toContain('BatchMode=yes');expect(linux.args).toContain('StrictHostKeyChecking=accept-new');
  const windows=runnerInvocation({...runner,platform:'windows',workdir:"C:\\Test O'Brien"},'/private/known_hosts',{kind:'exec',command:'Write-Output "hello"; exit 9'},true);
- const script=Buffer.from(windows.args.at(-1)!.split(' ').at(-1)!,'base64').toString('utf16le');
+ const script=decodePowerShell(windows.args.at(-1)!);
  expect(script).toContain("Set-Location -LiteralPath 'C:\\Test O''Brien'");expect(script).toContain('exit 9');
  const upload=runnerInvocation(runner,'/private/known_hosts',{kind:'upload',local:'-local.txt',remote:'/tmp/a b.txt'},false);
  expect(upload.program).toBe('scp');expect(upload.args.at(-1)).toBe('test@localhost:/tmp/a b.txt');expect(upload.args).not.toContain('-O');
  expect(()=>runnerInvocation(runner,'/private/known_hosts',{kind:'download',local:'out',remote:'-bad'},false)).toThrow('absolute');
+});
+it('looks up Windows PowerShell and then pwsh before launching the command once',()=>{
+ const {args}=runnerInvocation({...runner,platform:'windows',workdir:''},'/private/known_hosts',{kind:'exec',command:'exit 23'},false);
+ const launch=args.at(-1)!;
+ expect(launch).toMatch(/\(powershell\.exe pwsh\.exe /i);
+ expect(launch).toContain('%SystemRoot%');
+ expect(launch.match(/-EncodedCommand /g)).toHaveLength(1);
+ expect(decodePowerShell(launch)).toContain('exit 23');
 });
 it('passes passwords on a private fd, returns command exit status and never puts the password in argv/environment',async()=>{
  const root=await mkdtemp(join(tmpdir(),'runner-ssh-'));const log=join(root,'log');
@@ -50,7 +59,7 @@ it('runs Linux commands through the same Windows SSH connection and default WSL 
  const windows=runnerInvocation(host,'/private/known_hosts',{kind:'exec',command:'Get-Location'},true);
  const wsl=runnerInvocation(host,'/private/known_hosts',{kind:'exec',environment:'wsl',command},true);
  expect(wsl.program).toBe('ssh');expect(wsl.args.slice(0,-1)).toEqual(windows.args.slice(0,-1));
- const script=Buffer.from(wsl.args.at(-1)!.split(' ').at(-1)!,'base64').toString('utf16le');
+ const script=decodePowerShell(wsl.args.at(-1)!);
  expect(script).toContain("FileName='wsl.exe'");expect(script).toContain("Arguments='--exec sh'");expect(script).toContain('RedirectStandardInput=$true');expect(script).toContain(Buffer.from(command+'\n','utf8').toString('base64'));expect(script).toContain('exit $p.ExitCode');
  expect(script).not.toContain(command);expect(()=>runnerInvocation(runner,'/private/known_hosts',{kind:'exec',environment:'wsl',command},false)).toThrow('Windows');
 });

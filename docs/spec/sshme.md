@@ -18,7 +18,9 @@ saved by the earlier combined implementation remain untouched because their
 purpose cannot be inferred safely. The user confirms a separate SSHME connection.
 
 The dialog supports Windows, Linux and macOS. The target must already offer SSH
-(macOS calls this Remote Login). Windows uses PowerShell; its WSL is optional.
+(macOS calls this Remote Login). Windows resolves `powershell.exe` first and
+`pwsh.exe` second, then checks their standard install paths if neither is
+found by name. It runs the requested command only once. WSL is optional.
 Linux and macOS use their native POSIX shell over SSH, without WSL. This does not
 change the existing Windows-plus-WSL test-server feature.
 
