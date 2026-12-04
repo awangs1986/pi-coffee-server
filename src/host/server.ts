@@ -112,6 +112,7 @@ export interface HostServerOptions {
   requireUser?: boolean;
   /** Existing saved coordination scopes; recovery starts only after runtime HTTP listens. */
   savedMishuScopes?: () => AsyncIterable<string | undefined>;
+  mishuEnabled?: boolean;
   sharedSkillOwner?: string;
   /** Additional authenticated identities allowed to manage the shared native Skill library. */
   sharedSkillManagers?: string[];
@@ -236,11 +237,13 @@ export class HostServer {
   private readonly sshme?: RunnerManager;
   private readonly conversationIndexRoot?:string;
   private readonly syncV2Enabled:boolean;
+  private readonly mishuEnabled:boolean;
 
   constructor(private readonly options: HostServerOptions) {
     this.peerAccess = new PeerAccess(options.collaborationScopes);
     this.conversationIndexRoot=options.conversationIndexRoot;
     this.syncV2Enabled=options.syncProtocolV2??process.env.PI_COFFEE_SYNC_V2!=="off";
+    this.mishuEnabled=options.mishuEnabled??process.env.PI_COFFEE_MISHU!=="off";
     this.factory = options.factory;
     this.host = options.host ?? "127.0.0.1";
     this.port = options.port ?? 8788;
@@ -271,7 +274,7 @@ export class HostServer {
       }
       if (request.url === "/healthz") {
         response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-        response.end(JSON.stringify({ ok: true, role: "host", runtime:options.runtimeStatus?.(), protocolVersion: PROTOCOL_VERSION, capabilities:{giteaCheckouts:Boolean(this.workspaces),chatWorkspaces:Boolean(this.workspaces),ownerEnvironment:this.execution?.ownerEnvironment ?? false,passwordlessRoot:this.execution?.passwordlessRoot ?? false} }));
+        response.end(JSON.stringify({ ok: true, role: "host", runtime:options.runtimeStatus?.(), protocolVersion: PROTOCOL_VERSION, capabilities:{mishuEnabled:this.mishuEnabled,giteaCheckouts:Boolean(this.workspaces),chatWorkspaces:Boolean(this.workspaces),ownerEnvironment:this.execution?.ownerEnvironment ?? false,passwordlessRoot:this.execution?.passwordlessRoot ?? false} }));
         return;
       }
       response.writeHead(404);
@@ -302,7 +305,7 @@ export class HostServer {
       const slot = this.slotFor(user).then(slot=>({...slot,authenticatedActor:actor,...(this.options.backup?.repositoryForActor?{repository:repositoryClientOrUnavailable(()=>this.options.backup!.repositoryForActor!(actor,user??LEGACY_BACKUP_SCOPE))}:{}),...(this.options.backup?.scheduleForActor?{schedule:scopedSchedule(()=>this.options.backup!.scheduleForActor!(actor,user??LEGACY_BACKUP_SCOPE))}:{})}));
       const hostSocket = new HostSocket(socket, slot, this.transfer, (scope, sessionId) => {
         this.transferTargets.set(scope, { slot, sessionId });
-      }, options.metadataTimeoutMs ?? 10000,this.syncV2Enabled,work=>this.trackBackground(work));
+      }, options.metadataTimeoutMs ?? 10000,this.syncV2Enabled,work=>this.trackBackground(work),this.mishuEnabled);
       this.sockets.add(hostSocket);
       hostSocket.onClose = () => this.sockets.delete(hostSocket);
     });
@@ -312,6 +315,7 @@ export class HostServer {
   async mishuSourceContext(_user:string|undefined,_id:string):Promise<undefined>{return undefined;}
 
   async mishuRuntime(user:string|undefined,id:string):Promise<{extensions:string[];env:Record<string,string>}> {
+    if(!this.mishuEnabled)return {extensions:[],env:{}};
     const slot=await this.slotFor(user);if(!slot.mishu)return {extensions:[],env:{}};
     const task=await slot.workspaces?.lookup(id);if(!task||task.archived||task.workspaceRemoved||task.cleanupStarted||task.creationState&&task.creationState!=='ready'||task.takeover?.status==='preparing'||task.forking?.status==='preparing'||task.workspaceKind!=='chat'||(task.engine??'pi')!=='pi')return {extensions:[],env:{}};
     const extension=this.mishuExtension();if(!extension)return {extensions:[],env:{}};
@@ -326,6 +330,7 @@ export class HostServer {
   }
   private async handleApi(req: IncomingMessage, res: import("node:http").ServerResponse,admitted=false,identified=false):Promise<void> {
     if(req.url==='/api/mishu/runtime'){
+      if(!this.mishuEnabled){json(res,503,{error:'MISHU is disabled on this Host'});return;}
       if(req.method!=='POST'){json(res,405,{error:'Use POST'});return;}
       const token=req.headers.authorization?.replace(/^Bearer /,'')??'';
       const slots=await Promise.all([...this.slots.values()]);
@@ -338,6 +343,7 @@ export class HostServer {
     const rawActor=req.headers[ACTOR_HEADER],actor=normalizeUsername(rawActor);
     if(rawActor!==undefined&&!actor){json(res,400,{error:'Valid actor identity required'});return;}
     if ((rawUser!==undefined && !user) || (!user && this.requireUser)) {json(res,400,{error:"Valid user identity required"});return;}
+    if(req.url==='/api/mishu'&&!this.mishuEnabled){json(res,503,{error:'MISHU is disabled on this Host'});return;}
     if(req.url==='/api/backup'&&!identified)return withBackupRequestIdentity(actor,user??LEGACY_BACKUP_SCOPE,()=>this.handleApi(req,res,admitted,true));
     let slot:UserSlot;
     try {slot=await this.slotFor(user);} catch {json(res,503,{error:"User scope unavailable"});return;}
@@ -959,7 +965,7 @@ export class HostServer {
       const speech=scope.workspaces&&process.env.PI_COFFEE_COMPLETION_SPEECH!=='off'?createCompletionSpeech(join(scope.workspaces.root,'.coffee','completion-speech'),scope.workspaces,()=>scope.factory.list()):undefined;
       const sharedPreparation=scope.workspaces?this.preparationScopes.get(scope.workspaces):undefined;
       const lifecycleLocks=sharedPreparation?.locks??new Set<string>();
-      const mishu=scope.workspaces?new MishuCoordinator(join(scope.workspaces.root,'.coffee','mishu'),scope.workspaces,lifecycleLocks,scope.factory.mishuSourceCapabilities?.bind(scope.factory)):undefined;
+      const mishu=this.mishuEnabled&&scope.workspaces?new MishuCoordinator(join(scope.workspaces.root,'.coffee','mishu'),scope.workspaces,lifecycleLocks,scope.factory.mishuSourceCapabilities?.bind(scope.factory)):undefined;
       const answerDeliveries = scope.workspaces ? new AnswerDeliveries(scope.workspaces, id => {
         for (const socket of this.sockets) if (socket.user === user && socket.sessionId === id) {
           socket.send({v:1,type:'answer_deliveries_changed',sessionId:id});
@@ -1194,7 +1200,7 @@ export class HostServer {
       });
     }catch(error){await new Promise<void>(resolve=>this.http.close(()=>resolve()));throw error;}
     this.started = true;
-    if(this.options.savedMishuScopes)this.savedScopeRecovery=this.recoverSavedMishuScopes();
+    if(this.mishuEnabled&&this.options.savedMishuScopes)this.savedScopeRecovery=this.recoverSavedMishuScopes();
   }
 
   private async recoverSavedMishuScopes():Promise<void> {
@@ -1359,7 +1365,7 @@ class HostSocket implements SessionSink {
   onClose: () => void = () => undefined;
 
 
-  constructor(socket: WebSocket, slot: Promise<UserSlot>, transfer?: TransferServer, private readonly registerTransfer?: (scope: string, sessionId: string) => void, private readonly metadataTimeoutMs=10000,private readonly syncV2Enabled=true,private readonly trackOperation:(work:Promise<unknown>)=>void=()=>undefined) {
+  constructor(socket: WebSocket, slot: Promise<UserSlot>, transfer?: TransferServer, private readonly registerTransfer?: (scope: string, sessionId: string) => void, private readonly metadataTimeoutMs=10000,private readonly syncV2Enabled=true,private readonly trackOperation:(work:Promise<unknown>)=>void=()=>undefined,private readonly mishuEnabled=true) {
 
     this.socket = socket;
     this.slot = slot;
@@ -1816,6 +1822,7 @@ class HostSocket implements SessionSink {
   }
   private async prompt(frame: Extract<ClientFrame, { type: "prompt" }>): Promise<void> {
     if (frame.requestId.startsWith(RELAY_REQUEST_PREFIX)) throw Error('Reserved Host request ID');
+    if(!this.mishuEnabled&&(/^\/mishu(?:-|\s|$)/i.test(frame.text.trim())||/^(?:mishu-|notification-)/.test(frame.requestId)))throw Error('MISHU is disabled on this Host');
     const originSession=this.session,originGeneration=originSession?.commandGeneration;
     await this.assertRecoveryInput(frame);
     if(this.workspaces && this.session && await this.workspaces.isArchived(this.session.id)) throw new Error("Restore the archived conversation first");

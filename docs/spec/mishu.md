@@ -1294,3 +1294,13 @@ The baseline manifest pins `pi-coffee-mishu@0.4.0-experience.1`; this UI refresh
 does not upgrade that package or certify its entire product backlog. Current-
 conversation gating, Pi-only secretary admission and target authorization remain
 unchanged. See [navigation](arena-navigation.md#confirmed-settings-and-folder-hierarchy-2026-10-23).
+
+
+## Host maintenance pause
+
+Set `PI_COFFEE_MISHU=off` in the Host service at the Server 1.19 rollout.
+The Host retains the package pin, configuration and state, but does not create
+a coordinator, recover saved secretary scopes, load source extensions or grant
+runtime capabilities. Management and runtime calls report that MISHU is disabled.
+Keep the setting through subsequent rollouts until the owner explicitly requests
+reactivation. The ordinary Peer Conversation endpoint remains available.

@@ -25,16 +25,15 @@ Browser activation and backend activation are separate outcomes.
 5. Stage the verified release and activate only its compatible Browser assets.
    Host/Web service replacement remains an explicit maintenance operation.
 
-### PI Coffee 1.17 release scope
+### PI Coffee 1.19 release scope
 
-The owner paused MISHU deployment and dedicated MISHU verification for Server
-1.17. The release plan records `check-without-mishu` and skips the dedicated
-`test/**/*mishu*.test.ts` cases in both the publication and fresh-clone checks.
-The WSL release plan uses one worker and allows up to two Vitest retries for
-transient fixture failures. Every included test must pass an attempt. The
-ordinary `npm run check` retains all tests. Server 1.17 keeps the deployed
-MISHU package pin and Host coordinator unchanged. Restore the complete release
-plan when MISHU deployment resumes.
+The owner paused MISHU deployment and dedicated MISHU verification. The
+canonical plan records `check-without-mishu` and skips dedicated
+`test/**/*mishu*.test.ts` cases in both source verifications. It allows up to
+two retries for transient fixtures. The installed MISHU package pin stays fixed;
+activate Host with `PI_COFFEE_MISHU=off` and verify that MISHU cannot accept
+management or runtime work. Keep the data and package so reactivation continues
+to be an explicit owner decision. The ordinary `npm run check` retains all tests.
 
 
 `npm run check` runs mechanical JS lint, the production build, Vitest, then the
