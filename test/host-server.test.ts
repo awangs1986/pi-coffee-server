@@ -245,6 +245,50 @@ async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void
 }
 
 describe("Host WebSocket seam", () => {
+  it('guides native Work prompts to the bound Gitea checkout and authorized origin',async()=>{
+    const root=mkdtempSync(join(tmpdir(),'coffee-gitea-links-'));
+    const {workspaces,project,conversation}=await workspaceConversation(root,'demo');
+    const statePath=join(workspaces.root,'.coffee','state.json');
+    const state=JSON.parse(await readFile(statePath,'utf8'));
+    Object.assign(state.projects.find((p:{id:string})=>p.id===project.id),{
+      forge:'gitea',repoUrl:'http://gitea.test:3000/owner/demo.git',
+    });
+    await writeFile(statePath,JSON.stringify(state));
+    const work=new Workspaces(workspaces.root,{ownerId:'vm-test'});
+    const chat=await work.createChatConversation('link-chat');
+    const factory=new FakeFactory();
+    server=new HostServer({port:0,host:'127.0.0.1',factory,workspaces:work});
+    await server.start();
+    const sockets:WebSocket[]=[];
+    const send=async(id:string,text:string)=>{
+      const ws=await connect(server!.address().port);sockets.push(ws);
+      const frames=new FrameQueue(ws);
+      ws.send(encodeFrame({v:1,type:'open',sessionId:id}));
+      await frames.next();await frames.next();
+      ws.send(encodeFrame({v:1,type:'prompt',requestId:'read-project-file',text}));
+      await expect.poll(()=>factory.sessions.get(id)?.history.find(row=>row.kind==='user')?.text).toBeTruthy();
+      return factory.sessions.get(id)!.history.find(row=>row.kind==='user')!.text;
+    };
+    try{
+      const input=[
+        'Read http://gitea.test/owner/demo/src/branch/main/README.md',
+        'Compare http://gitea.test/owner/demo/src/branch/feature/README.md',
+        'Other: http://gitea.test/owner/other/src/branch/main/README.md',
+        'Explicit port: http://gitea.test:4000/owner/demo/src/branch/main/README.md',
+        'Private path: http://gitea.test/owner/demo/src/branch/main/.git/config',
+      ].join('\n');
+      const delivered=await send(conversation.id,input);
+      expect(delivered).toContain('http://gitea.test:3000/owner/demo/src/branch/main/README.md');
+      expect(delivered).toContain('http://gitea.test:3000/owner/demo/src/branch/feature/README.md');
+      expect(delivered).toContain('./README.md');
+      expect(delivered.split('[PI Coffee 仓库链接]')[1]).not.toMatch(/branch\/feature|\.git\/config/);
+      expect(delivered).toContain('origin');
+      expect(delivered).toContain('http://gitea.test/owner/other/src/branch/main/README.md');
+      expect(delivered).toContain('http://gitea.test:4000/owner/demo/src/branch/main/README.md');
+      expect(await send(chat.id,input)).toBe(input);
+    }finally{for(const ws of sockets)ws.close();await server.close();server=undefined;rmSync(root,{recursive:true,force:true});}
+  });
+
   it("advertises the external protocol version on its health endpoint", async () => {
     server = new HostServer({ port: 0, host: "127.0.0.1", factory: new FakeFactory() });
     await server.start();
