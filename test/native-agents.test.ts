@@ -18,7 +18,7 @@ async function setup(legacy=false,wide=false,catalog=true,piCatalog=false,authUs
    const query=new URL(url,'http://fixture').searchParams;
    return new Response(JSON.stringify({
     userScope:receiptState==='foreign'?'other-owner':authUser,conversationId:decodeURIComponent(receiptRoute[1]),bindingEpoch:'binding-1',
-    commands:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState}],
+    commands:receiptState==='missing'?[]:[{requestId:query.get('requestId'),bindingEpoch:receiptState==='old-binding'?'old-epoch':'binding-1',state:['foreign','old-binding'].includes(receiptState)?'settled':receiptState==='native-uncertain'?'uncertain':receiptState,...(receiptState==='native-uncertain'?{nativeRunId:'native-1',nativeAcceptedAt:'2026-12-03T00:00:00.000Z'}:{})}],
    }));
   }
   if(url==='/auth/me'&&authUser)return {ok:true,status:200,json:async()=>({auth:true,user:authUser})};
@@ -975,7 +975,7 @@ it.each(['pi','codex'])('preserves an unacknowledged %s message after disconnect
  const recover=[...document.querySelectorAll<HTMLButtonElement>('#thread button')].find(b=>b.textContent==='恢复到输入框');expect(recover).toBeDefined();recover!.click();
  expect(prompt.value).toBe('Do not lose this instruction');expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
-it.each(['running','settled','live','accepted','uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
+it.each(['running','settled','live','accepted','delivering','uncertain','native-uncertain','foreign','old-binding'])('reconciles a lost prompt acknowledgement with its scoped Host receipt (%s)',async(receiptState)=>{
  const app=await setup(false,false,true,false,'own-coffee',undefined,false,receiptState);
  document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
@@ -989,15 +989,43 @@ it.each(['running','settled','live','accepted','uncertain','foreign','old-bindin
  next.receive(opened);
  next.receive({type:'history',sessionId:id,entries:[{kind:'user',id:'user-1',text:'继续'}]});
  if(receiptState==='live')next.receive({type:'event',sessionId:id,requestId:app.frames.find(f=>f.type==='prompt').requestId,cursor:1,event:{type:'run_started'}});
- await vi.advanceTimersByTimeAsync(500);
+ await vi.advanceTimersByTimeAsync(6500);
  const thread=document.querySelector('#thread')!;
  expect(thread.textContent).toContain('继续');
- expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live'].includes(receiptState));
+ expect(thread.textContent?.includes('连接已切换')).toBe(!['running','settled','live','accepted','delivering','native-uncertain'].includes(receiptState));
+ if(receiptState==='native-uncertain')expect(document.querySelector('#prompt-receipt')?.textContent).toBe('Codex 已接收');
+ expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
+});
+
+it('keeps normal reconnect quiet through temporary receipt failures',async()=>{
+ const app=await setup(false,false,true,false,'own-coffee',undefined,false,'settled');
+ document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
+ const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
+ const opened={type:'opened',sessionId:id,engine:'codex',state:{}};
+ ws.receive(opened);ws.receive({type:'history',sessionId:id,entries:[]});
+ const prompt=document.querySelector<HTMLTextAreaElement>('#prompt')!;
+ prompt.value='Keep this request once';prompt.dispatchEvent(new Event('input'));
+ document.querySelector('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ const originalFetch=vi.mocked(fetch).getMockImplementation()!;
+ let reads=0;
+ vi.mocked(fetch).mockImplementation(async(url,init)=>{
+   if(String(url).includes('/commands?')&&++reads<=2)return new Response(null,{status:503});
+   return originalFetch(url,init);
+ });
+ window.dispatchEvent(new StorageEvent('storage',{key:'pi-coffee.preview-clear.v1',newValue:'cache:1'}));
+ await vi.advanceTimersByTimeAsync(50);
+ const next=app.sockets.at(-1);
+ next.receive(opened);next.receive({type:'history',sessionId:id,entries:[]});
+ await vi.advanceTimersByTimeAsync(500);
+ expect(document.querySelector('#thread')?.textContent).not.toContain('请求交付状态尚不确定');
+ await vi.advanceTimersByTimeAsync(1800);
+ expect(reads).toBe(3);
+ expect(document.querySelector('#thread')?.textContent).not.toContain('请求交付状态尚不确定');
  expect(app.frames.filter(f=>f.type==='prompt')).toHaveLength(1);
 });
 
 it.each(['pending','sending','failed'])('reconciles a lost acknowledgement against the exact Host queue row (%s)',async(status)=>{
- const app=await setup(false,false,true,false,'own-coffee',undefined,false,'accepted');
+ const app=await setup(false,false,true,false,'own-coffee',undefined,false,'missing');
  document.querySelector<HTMLButtonElement>('#create-task')!.click();await vi.advanceTimersByTimeAsync(20);
  const id=app.requests.find(r=>r.action==='conversation').id,ws=app.sockets[0];
  const opened={type:'opened',sessionId:id,engine:'codex',state:{isStreaming:true},capabilities:{followUp:true}};
@@ -1011,7 +1039,7 @@ it.each(['pending','sending','failed'])('reconciles a lost acknowledgement again
  await vi.advanceTimersByTimeAsync(50);
  const next=app.sockets.at(-1);
  next.receive(opened);next.receive({type:'history',sessionId:id,entries:[]});
- await vi.advanceTimersByTimeAsync(500);
+ await vi.advanceTimersByTimeAsync(6500);
  const thread=document.querySelector('#thread')!;
  expect(thread.textContent).toContain('请求交付状态尚不确定');
  const row={id:'queue-1',revision:1,text:'queued follow-up',imageCount:0,status};

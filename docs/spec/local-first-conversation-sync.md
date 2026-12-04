@@ -174,12 +174,29 @@ receipts without prompt bodies. States are `accepted`, `delivering`, `running`,
 `settled`, `uncertain` and `cancelled`. Acceptance is committed before ACK; native
 execution is a separate step. A restart converts unfinished receipts to uncertain.
 On connection replacement or an ACK timeout, the Browser checks the original
-request ID through the authenticated receipt read. A matching native start event,
-a current-binding `running` / `settled` receipt, or a matching `pending` /
-`sending` item in the current Host queue clears the local recovery notice.
-A failed queue row remains recoverable. Ambiguous, cancelled or unavailable
-receipts leave the draft available for manual recovery. Matching transcript
-text alone is insufficient evidence.
+request ID through the authenticated receipt read, which is supported by the
+Browser sync Worker. An `accepted` or `delivering` receipt confirms Host
+admission. `running` and `settled` provide the later native lifecycle signals.
+All four clear the Browser's resend recovery warning for the matching task,
+request, and binding. A matching native start or a matching `pending` /
+`sending` item in the current Host queue also clears it. Host admission does
+not imply the native Agent has started.
+
+For Codex, a successful native RPC with a run ID adds `nativeRunId` and
+`nativeAcceptedAt` to the original command receipt. Record that evidence even
+if the start notification is late, or the Browser has already disconnected.
+The Host publishes a scoped `native_prompt_accepted` event after the write.
+The Browser distinguishes **Host 已收到** from **Codex 已接收** and can recover
+the latter through the same receipt read. It ignores another request or
+binding's evidence. A native acceptance records delivery, while native start
+and settlement still define execution status. A Host restart can mark the
+outcome uncertain without erasing already recorded evidence of native delivery.
+
+When no receipt is available after bounded background checks, or Host reports
+an unclear or cancelled delivery without known native acceptance, the Browser
+offers manual draft recovery.
+A failed queue row remains recoverable. Matching transcript text alone is
+insufficient evidence, and the Browser never automatically resends.
 Duplicate IDs are never replayed. The per-conversation receipt cap is 4,096 IDs
 or about 1 MiB; new acceptance is refused at capacity rather than evicting replay
 protection. Start another conversation when that explicit limit is reached.

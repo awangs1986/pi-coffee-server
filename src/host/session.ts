@@ -36,6 +36,7 @@ export interface HostSessionOptions {
   /** Record each Host-started turn before native delivery, including queued turns. */
   onEvent?: (id:string,event:JsonValue)=>void;
   onCommand?:(id:string,requestId:string,state:"accepted"|"delivering"|"running"|"settled"|"uncertain"|"cancelled",mode?:string,text?:string)=>Promise<unknown>;
+  onNativePromptAccepted?: (id:string,requestId:string,nativeRunId:string)=>Promise<void>;
   onRun?: (id:string,state:"running"|"interrupted",requestId?:string)=>Promise<void>;
   /** Called when a run starts or settles (the conversation list's running flag / counts change). */
   onLifecycle?: (session: HostSession) => void;
@@ -79,6 +80,7 @@ export class HostSession {
   private readonly onRun?: HostSessionOptions["onRun"];
   private readonly onEvent?: HostSessionOptions["onEvent"];
   private readonly onCommand?:HostSessionOptions["onCommand"];
+  private readonly onNativePromptAccepted?:HostSessionOptions["onNativePromptAccepted"];
   private readonly runCommands=new Set<string>();
   private deliveryGeneration=0;
   get commandGeneration():number {return this.deliveryGeneration;}
@@ -142,7 +144,7 @@ export class HostSession {
     this.onIdle = options.onIdle;
     this.completionForHistory=options.completionForHistory;
     this.onHistory=options.onHistory;
-    this.onRun=options.onRun;this.onEvent=options.onEvent;this.onCommand=options.onCommand;
+    this.onRun=options.onRun;this.onEvent=options.onEvent;this.onCommand=options.onCommand;this.onNativePromptAccepted=options.onNativePromptAccepted;
     this.onLifecycle = options.onLifecycle;
     this.externalPollMs = Math.max(0, options.externalPollMs ?? 3000);
   }
@@ -308,7 +310,11 @@ export class HostSession {
     try {
       await this.onCommand?.(this.id,requestId,"delivering","prompt",text);this.assertDelivery(generation);this.runCommands.add(requestId);
       if(this.turnInstructions){const instruction=await this.turnInstructions(this.id).catch(()=>undefined);this.assertDelivery(generation);await this.ready().setTurnInstructions?.(instruction).catch(()=>undefined);this.assertDelivery(generation);}
-      await this.deliverWithRunnerGuidance(text,value=>this.ready().prompt(value,images,requestId.startsWith("mishu-dispatch-")?{runId:requestId}:undefined),generation);
+      const acceptance=await this.deliverWithRunnerGuidance(text,value=>this.ready().prompt(value,images,requestId.startsWith("mishu-dispatch-")?{runId:requestId}:undefined),generation);
+      if(acceptance && generation===this.deliveryGeneration) {
+        // A receipt write failure must not turn an admitted native prompt into a delivery error.
+        void this.onNativePromptAccepted?.(this.id,requestId,acceptance.nativeRunId).catch(()=>undefined);
+      }
     } catch (error) {
       this.releaseReservation(requestId);
       this.runCommands.delete(requestId);
@@ -321,12 +327,13 @@ export class HostSession {
     }
   }
 
-  private async deliverWithRunnerGuidance(text:string,deliver:(value:string)=>Promise<void>,generation:number){
+  private async deliverWithRunnerGuidance<T>(text:string,deliver:(value:string)=>Promise<T>,generation:number):Promise<T>{
     const guidance=!text.trimStart().startsWith('/')?await this.runnerGuidance?.(this.id):undefined;
     this.assertDelivery(generation);
     const changed=guidance&&guidance.revision!==this.runnerRevision;
-    await deliver(changed&&guidance.text?text+'\n\n'+guidance.text:text);
+    const result=await deliver(changed&&guidance.text?text+'\n\n'+guidance.text:text);
     if(guidance)this.runnerRevision=guidance.revision;
+    return result;
   }
 
   async acceptCommand(requestId:string,mode:string){const generation=this.deliveryGeneration;await this.onCommand?.(this.id,requestId,"accepted",mode);if(generation!==this.deliveryGeneration)void this.onCommand?.(this.id,requestId,"cancelled").catch(()=>undefined);this.assertDelivery(generation);}
@@ -698,7 +705,7 @@ export class HostSessionRegistry {
 
   async supportsDispatchCorrelation(id:string){return await this.factory.supportsDispatchCorrelation?.(id)??false;}
   async readRunEvidence(id:string,runId?:string){return await this.sessions.get(id)?.readRunEvidence(runId)??await this.factory.readRunEvidence?.(id,runId)??{supported:false,freshness:'unknown' as const,state:'uncertain' as const,reason:'Engine has no verified passive run evidence capability'};}
-  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; onCommand?:HostSessionOptions["onCommand"]; onEvent?:HostSessionOptions["onEvent"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
+  constructor(private options: { turnInstructions?:HostSessionOptions['turnInstructions'];queueStore?:QueueStore;runStatuses?:()=>Promise<Map<string,Pick<SessionSummary,"runStatus"|"completionId"|"completedAt"|"readCompletionId">>>; runnerGuidance?:HostSessionOptions['runnerGuidance']; onCommand?:HostSessionOptions["onCommand"]; onNativePromptAccepted?:HostSessionOptions["onNativePromptAccepted"]; onEvent?:HostSessionOptions["onEvent"]; onRun?:HostSessionOptions["onRun"]; onHistory?:(id:string,history:PiHistory)=>Promise<void>; factory: PiSessionFactory; eventBufferSize?: number; idleTimeoutMs?: number; externalPollMs?: number }) {
     this.factory = options.factory;
     this.eventBufferSize = options.eventBufferSize ?? 256;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 10 * 60 * 1000;
@@ -738,7 +745,7 @@ export class HostSessionRegistry {
       completionForHistory:this.options.runStatuses?async id=>{const metadata=(await this.options.runStatuses!()).get(id);return metadata?.runStatus==='settled'?metadata.completionId??null:null;}:undefined,
       onHistory:this.options.onHistory,
       onRun:this.options.onRun,
-      onEvent:this.options.onEvent,onCommand:this.options.onCommand,
+      onEvent:this.options.onEvent,onCommand:this.options.onCommand,onNativePromptAccepted:this.options.onNativePromptAccepted,
     });
     this.sessions.set(session.id, session);
     return session;

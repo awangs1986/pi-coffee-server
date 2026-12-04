@@ -307,11 +307,58 @@ function closeMishuPanels(){mishuMemory?.close();mishuEvidence?.close();mishuUsa
 // Unacknowledged requests stay in this tab, scoped to their owner and task.
 // Never infer acceptance from matching history text or resend automatically.
 const promptOutbox=new Map();
+let latestCodexSubmission=null;
+const promptReceiptStatus=$('#prompt-receipt');
+
+function matchesPromptScope(item,binding=activeBindingEpoch) {
+  return item && item.user===currentUser && item.task===activeId &&
+    item.recoveryGeneration===activeRecoveryGeneration &&
+    (!item.bindingEpoch || !binding || item.bindingEpoch===binding);
+}
+
+function renderPromptReceiptStatus() {
+  const phase=matchesPromptScope(latestCodexSubmission)?latestCodexSubmission.phase:null;
+  const text=phase==='native'?'Codex 已接收':phase==='host'?'Host 已收到':'';
+  if(promptReceiptStatus.textContent!==text)promptReceiptStatus.textContent=text;
+  promptReceiptStatus.classList.toggle('hidden',!text);
+}
+
+function clearPromptReceiptStatus() {
+  latestCodexSubmission=null;
+  renderPromptReceiptStatus();
+}
+
+function confirmNativePrompt(id,binding) {
+  if(!binding)return;
+  if(latestCodexSubmission?.id===id && matchesPromptScope(latestCodexSubmission,binding)){
+    latestCodexSubmission.phase='native';
+    latestCodexSubmission.bindingEpoch ||= binding;
+    renderPromptReceiptStatus();
+  }
+  if(matchesPromptScope(promptOutbox.get(id),binding))confirmPromptDelivery(id);
+}
+
+async function refreshNativePromptReceipt() {
+  const item=latestCodexSubmission;
+  if(item?.phase!=='host'||!matchesPromptScope(item))return;
+  const epoch=connectionEpoch,binding=activeBindingEpoch;
+  try {
+    const receipt=await conversationRepository.commandReceipt(item.task,item.id,item.bindingEpoch||binding);
+    if(opened&&connectionEpoch===epoch&&latestCodexSubmission===item&&receipt?.nativeRunId&&receipt.nativeAcceptedAt){
+      confirmNativePrompt(item.id,receipt.bindingEpoch);
+    }
+  }catch { /* A receipt lookup must never affect the execution connection. */ }
+}
+
 function abandonPromptDelivery(reason="连接已切换"){
   for(const item of promptOutbox.values())if(item.user===currentUser&&!item.uncertain){item.uncertain=true;item.reason=reason;item.checkReceipt=true;}
   pendingDelivery=null;
 }
 function confirmPromptDelivery(id) {
+  if(latestCodexSubmission?.id===id&&matchesPromptScope(latestCodexSubmission)&&!latestCodexSubmission.phase){
+    latestCodexSubmission.phase='host';
+    renderPromptReceiptStatus();
+  }
   const item=promptOutbox.get(id);
   if(item?.optimistic)delete item.optimistic.pendingRequestId;
   item?.card?.remove();
@@ -324,23 +371,36 @@ function belongsToOpenPrompt(item) {
     (!item.bindingEpoch||item.bindingEpoch===activeBindingEpoch);
 }
 function verifyUncertainPrompt(id,item) {
-  if(!item.checkReceipt||!item.user||!opened||!belongsToOpenPrompt(item))return false;
+  if(!item.checkReceipt||!item.user||!opened||!matchesPromptScope(item))return false;
   const epoch=connectionEpoch,binding=activeBindingEpoch;
   if(item.receiptEpoch===epoch)return item.receiptPending;
   item.receiptEpoch=epoch;item.receiptPending=true;
-  const current=()=>connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
+  const current=()=>opened&&connectionEpoch===epoch&&currentUser===item.user&&activeId===item.task&&
     activeRecoveryGeneration===item.recoveryGeneration&&activeBindingEpoch===binding&&promptOutbox.get(id)===item;
   void (async()=>{
     try {
-      let receipt=await conversationRepository.commandReceipt(item.task,id,binding);
-      if(current()&&(!receipt||['accepted','delivering'].includes(receipt.state))){
-        // The original socket may close while Host is still committing acceptance.
-        await new Promise(resolve=>setTimeout(resolve,400));
-        if(current())receipt=await conversationRepository.commandReceipt(item.task,id,binding);
+      for(const delay of [0,400,1600,4000]){
+        if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+        if(!current())return;
+        try {
+          // A reconnect may fall back to legacy history, but the receipt must
+          // still match the original binding when the browser knows it.
+          const receipt=await conversationRepository.commandReceipt(item.task,id,item.bindingEpoch||binding);
+          if(!current())return;
+          if(receipt?.nativeRunId&&receipt.nativeAcceptedAt){
+            confirmNativePrompt(id,receipt.bindingEpoch);
+            return;
+          }
+          if(['accepted','delivering','running','settled'].includes(receipt?.state)){
+            confirmPromptDelivery(id);
+            return;
+          }
+          if(receipt?.state==='uncertain'||receipt?.state==='cancelled')return;
+        }catch(error){
+          if(!current()||['unauthorized','stale_receipt','stale_scope','reset_required','not_found'].includes(error?.code))return;
+        }
       }
-      if(current()&&['running','settled'].includes(receipt?.state))confirmPromptDelivery(id);
-    }catch { /* Keep the recovery copy when its receipt is unavailable. */ }
-    finally{
+    }finally{
       if(item.receiptEpoch===epoch)item.receiptPending=false;
       if(current())renderUncertainPrompts();
     }
@@ -350,6 +410,7 @@ function verifyUncertainPrompt(id,item) {
 function renderUncertainPrompts(){
   for(const [id,item] of promptOutbox){
     if(item.user!==currentUser||item.task!==activeId||!item.uncertain)continue;
+    if(item.checkReceipt&&!opened&&(connected||connectionAuthEpoch===connectionEpoch))continue;
     if(verifyUncertainPrompt(id,item)||item.card?.isConnected)continue;
     const recovery=pushNote('请求交付状态尚不确定，不会自动重发。请核查历史后再决定是否重试。',true);recovery.cacheOmit=true;
     const card=recovery.node;
@@ -1734,7 +1795,7 @@ async function whoAmI(epoch, signal) {
     currentUser = typeof info.user==='string' ? info.user : info.user?.id ? 'gitea-'+info.user.id : null;
     if(previousUser!==currentUser)resetReleaseStatus();
     if(previousUser!==currentUser && disposeFilePreview)closeWorkspaceDetail();
-    if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();resetThread();}
+    if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();clearPromptReceiptStatus();resetThread();}
     engineDirectory.setScope(currentUser ?? 'local');
     completionReads.setScope(currentUser);conversationRepository.setScope(currentUser);conversationModels.setScope(currentUser);
     if(currentUser)loginCoffee.play(currentUser);
@@ -1792,7 +1853,7 @@ function revokeCachedIdentity({discardDrafts=false}={}){
   ui.startBranch.value='';ui.startBranch.placeholder='默认项目分支';$('#remote-branches').replaceChildren();
   sidebarDragId=null;closeMenu();ui.search.value='';renderSearchResults();setSearchOpen(false);
   renderSessionListContent();renderHeader();
-  clearExtensionUi();uiDrafts.clear();promptOutbox.clear();resetThread();refreshComposer();renderAgentSettings();
+  clearExtensionUi();uiDrafts.clear();promptOutbox.clear();clearPromptReceiptStatus();resetThread();refreshComposer();renderAgentSettings();
   for(const dialog of document.querySelectorAll('dialog[open]'))closeDialogElement(dialog);
   $('#runner-password').value='';$('#sshme-password').value='';
 }
@@ -2198,6 +2259,8 @@ function handleFrame(frame, ws) {
       if(modelPreview&&modelPreview.engine!==engine){conversationModels.delete(activeId);modelPreview=null;}
       if(syncedView.active!==activeId){resetThread();selectConversationView(activeId);}
       activeBindingEpoch=frame.syncProtocol===2?frame.bindingEpoch:null;conversationDisplay.protocol(frame);
+      renderPromptReceiptStatus();
+      void refreshNativePromptReceipt();
       queuedRequests.clear();
       rememberTask(activeId);
       statsCache = null;
@@ -2326,6 +2389,9 @@ function handleFrame(frame, ws) {
       }
       queueControls.update(items);refreshComposer();return;
     }
+    case 'native_prompt_accepted':
+      if(opened&&frame.sessionId===activeId)confirmNativePrompt(frame.requestId,frame.bindingEpoch);
+      return;
     case 'ack':
       if(frame.operation==='set_display_mode'&&frame.requestId===displayRequest){clearTimeout(displayTimer);displayRequest=null;return;}
       // Acceptance is known even if the connection drops before the turn ends.
@@ -2395,6 +2461,7 @@ function handleFrame(frame, ws) {
       if(commandRequest&&frame.requestId===commandRequest){failCommandRead('读取命令失败：'+frame.message);return;}
       const rejectedQueuedInput = queuedRequests.delete(frame.requestId);
       if (pendingDelivery === frame.requestId) pendingDelivery = null;
+      if(latestCodexSubmission&&latestCodexSubmission.id===frame.requestId&&latestCodexSubmission.phase!=='native')clearPromptReceiptStatus();
       const rejectedPrompt=promptOutbox.get(frame.requestId);
       if(rejectedPrompt){rejectedPrompt.uncertain=true;rejectedPrompt.reason='请求返回错误：'+frame.code;renderUncertainPrompts();}
       if(modelPending && frame.requestId===modelPending){modelPending=null;modelTarget=null;modelConfirmation=null;thinkingToApply=null;renderModels();refreshComposer();}
@@ -3593,6 +3660,11 @@ function submitPrompt(text, images) {
   if(bytes>1024*1024){toast('消息或图片超出发送上限，请缩小图片或拆分内容；内容仍保留在输入框',6000);return false;}
   if(promptOutbox.size>=20 || [...promptOutbox.values()].reduce((sum,item)=>sum+item.bytes,bytes)>8*1024*1024){toast('请先核查并处理未确认消息，内容仍保留在输入框',6000);return false;}
   promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false,recoveryGeneration:activeRecoveryGeneration,bindingEpoch:activeBindingEpoch});
+  if(engine==='codex'&&mode==='prompt'){
+    latestCodexSubmission={id:frame.requestId,task:activeId,user:currentUser,
+      recoveryGeneration:activeRecoveryGeneration,bindingEpoch:activeBindingEpoch,phase:null};
+    renderPromptReceiptStatus();
+  }
   if (mode !== 'prompt') queuedRequests.add(frame.requestId);
   if (mode === 'prompt') {
     if(!conversationDisplay.indexed){const optimistic=pushUser(text, images, undefined, files);optimistic.pendingRequestId=frame.requestId;promptOutbox.get(frame.requestId).optimistic=optimistic;}
@@ -3679,7 +3751,7 @@ function applyConversationSelection(id) {
     if(id===activeId&&opened)return false;
   }
   closeMenu();sshmeDraftId=null;
-  saveVisiblePosition();saveComposerDraft();disconnectExecution();
+  saveVisiblePosition();saveComposerDraft();disconnectExecution();clearPromptReceiptStatus();
   preparingCreation=null;
   skillPanel.close();resetSlashCommands();skillReloadScope=null;
   setSearchOpen(false);closeTaskDetails();setWorkspaceOpen(false);closeDiffDialog();clearExtensionUi();
