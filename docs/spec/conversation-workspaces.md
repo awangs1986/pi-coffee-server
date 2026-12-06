@@ -171,6 +171,10 @@ so they can be recovered as a draft when the user opens the task after an
 interruption. An uninterrupted selection can deliver the original first message
 after native history and the chosen settings are confirmed. Reopening a draft
 after leaving its selection requires a fresh Send action.
+If the creation page reloads before adopting the task route, the Browser matches
+its saved creation ID and draft against the authenticated owner's ready task and
+returns to that task with the draft in the composer. It does not create another
+task or send the draft without a fresh Send action.
 
 The Browser waits at most 130 seconds for creation confirmation. If confirmation
 is unavailable, restore the first message and attachments to the composer, release

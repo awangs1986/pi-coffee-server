@@ -2072,6 +2072,7 @@ function connectSocket() {
     // Host handles frames sequentially: open the selected task before the full sidebar scan.
     if (activeId) openSession(activeId).catch(e=>toast(e.message));
     else if(prepareNew){prepareNew=false;openSession(null).catch(e=>toast(e.message));}
+    else if(recoverableCreation())void loadWorkspace();
     send({ v: 1, type: 'list_sessions' });
     loadDraftModels();resetSlashCommands();loadSlashCommands();renderSlash();
   };
@@ -3880,6 +3881,11 @@ function setWorkspaceOpen(open) {
   $('#files-toggle').setAttribute('aria-expanded',String(open));
   $('#workspace-panel').classList.toggle('hidden', !open);
 }
+// A reload can end browser polling after Host admission but before route adoption.
+function recoverableCreation() {
+  if(!currentUser || activeId || queuedPrompt || pendingOpenId || selectedPreparation())return null;
+  return creationRequest?.owner===currentUser && textDrafts.get(creationRequest.id) ? creationRequest : null;
+}
 async function loadWorkspace() {
   if(signInHref)return;
   const seq=++workspaceRequestSeq;
@@ -3902,6 +3908,14 @@ async function loadWorkspace() {
     renderProjectContext();
     renderSessionList();
     if($('#diff-dialog').open)renderDiffScope();
+    const pending=recoverableCreation();
+    const recovered=pending&&data.conversations.find(task=>task.id===pending.id&&task.preparationId===pending.id&&
+      task.engine===pending.engine&&task.creationState==='ready'&&!task.archived&&!task.workspaceRemoved&&!task.cleanupStarted);
+    if(recovered){
+      // Restore the scoped draft and the same task identity; never replay a prompt.
+      navigation.select(recovered.id,{replace:true});
+      return;
+    }
     const hasActive=activeId && data.conversations.some(c=>c.id===activeId);
     if(hasActive) {
       const id=activeId,c=data.conversations.find(c=>c.id===id),chat=c.workspaceKind==='chat';

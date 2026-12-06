@@ -1113,6 +1113,26 @@ it.each(['socket loss','status read failure','confirmation timeout'])('keeps the
 });
 
 
+it('recovers an accepted Pi Work task and its unsent first draft after the creation page reloads',async()=>{
+ const id='unconfirmed-pi-work',user='synthetic-local-first-user';
+ const app=await setup('pi',1,network=>{
+  network.preparation={ready:true,readFailures:0,reads:0};
+  sessionStorage.setItem('coffee.pending-creation',JSON.stringify({id,owner:user,engine:'pi',settings:{model:null,thinking:null,context:null,speed:'standard'}}));
+  sessionStorage.setItem('pi-coffee.composer-text.v1',JSON.stringify({owner:user,drafts:[[id,'hi']]}));
+ });
+ app.conversations.push({id,engine:'pi',workspaceKind:'project',creationState:'ready',preparationId:id,createdAt:new Date().toISOString()} as any);
+ app.sockets.at(-1)!.receive({type:'sessions',sessions:[]});await tick(150);
+ expect(location.pathname).toBe('/conversations/'+id);
+ expect(prompt().value).toBe('hi');
+ expect(app.network.creates).toHaveLength(0);
+ expect(allFrames.filter(f=>f.type==='prompt')).toEqual([]);
+ const socket=app.sockets.at(-1)!;
+ socket.receive({type:'opened',sessionId:id,engine:'pi',state:{},capabilities});
+ socket.receive({type:'history',sessionId:id,entries:[]});await tick();
+ expect(prompt().value).toBe('hi');
+ expect(allFrames.filter(f=>f.type==='prompt')).toEqual([]);
+});
+
 it('returns a timed-out first prompt to the draft and retries the same creation ID',async()=>{
  const app=await setup();app.transport.replyPings=true;document.querySelector<HTMLButtonElement>('#new-task')!.click();await tick();
  app.network.creationGate=new Promise(()=>{});app.network.afterCreateGate=new Promise(()=>{});
