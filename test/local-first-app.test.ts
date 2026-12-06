@@ -1133,6 +1133,42 @@ it('recovers an accepted Pi Work task and its unsent first draft after the creat
  expect(allFrames.filter(f=>f.type==='prompt')).toEqual([]);
 });
 
+it('recovers the first Pi Work submission after auth continuity is lost before Host acknowledgment',async()=>{
+ const id='pi-work-awaiting-receipt',user='synthetic-local-first-user';
+ const app=await setup('pi',2,network=>{
+  history.replaceState(null,'','/conversations/'+id);
+  network.preparation={ready:true,readFailures:0,reads:0};
+  network.custom=url=>url.includes('/commands?')
+    ? Promise.resolve(new Response(JSON.stringify({error:'not_found'}),{status:404})) : null;
+  sessionStorage.setItem('coffee.pending-creation',JSON.stringify({id,owner:user,engine:'pi',settings:{model:{provider:'synthetic-pi',id:'chosen-model'},thinking:null,context:null,speed:'standard'}}));
+ });
+ app.conversations.push({id,engine:'pi',workspaceKind:'project',creationState:'ready',preparationId:id,createdAt:new Date().toISOString()} as any);
+ let socket=app.sockets.at(-1)!;
+ socket.receive({type:'opened',sessionId:id,engine:'pi',state:{},capabilities:{...capabilities,models:true}});
+ socket.receive({type:'history',sessionId:id,entries:[]});await tick();
+ const chosen=allFrames.findLast(frame=>frame.type==='set_model');
+ expect(chosen).toMatchObject({provider:'synthetic-pi',id:'chosen-model'});
+ socket.receive({type:'ack',operation:'set_model',requestId:chosen.requestId});
+ const confirmation=allFrames.findLast(frame=>frame.type==='get_models');
+ const model={provider:'synthetic-pi',id:'chosen-model'};
+ socket.receive({type:'models',requestId:confirmation.requestId,sessionId:id,models:[model],current:model});
+ draft('hi from the first Work turn');
+ document.querySelector<HTMLFormElement>('#composer')!.dispatchEvent(new Event('submit',{cancelable:true}));
+ expect(allFrames.filter(f=>f.type==='prompt')).toHaveLength(1);
+ app.network.authStatus=401;
+ socket.close();socket.onclose({code:1006});await tick(1500);
+ expect(thread().textContent).not.toContain('hi from the first Work turn');
+ app.network.authStatus=200;await tick(3000);
+ socket=app.sockets.at(-1)!;
+ socket.receive({type:'opened',sessionId:id,engine:'pi',state:{},capabilities});
+ socket.receive({type:'history',sessionId:id,entries:[]});await tick(7000);
+ expect(thread().textContent).toContain('hi from the first Work turn');
+ const sent=allFrames.filter(f=>f.type==='prompt');
+ expect(sent).toHaveLength(1);
+ socket.receive({type:'ack',operation:'prompt',requestId:sent[0].requestId});
+ expect(thread().textContent).not.toContain('hi from the first Work turn');
+});
+
 it('returns a timed-out first prompt to the draft and retries the same creation ID',async()=>{
  const app=await setup();app.transport.replyPings=true;document.querySelector<HTMLButtonElement>('#new-task')!.click();await tick();
  app.network.creationGate=new Promise(()=>{});app.network.afterCreateGate=new Promise(()=>{});

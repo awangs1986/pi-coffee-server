@@ -307,6 +307,40 @@ function closeMishuPanels(){mishuMemory?.close();mishuEvidence?.close();mishuUsa
 // Unacknowledged requests stay in this tab, scoped to their owner and task.
 // Never infer acceptance from matching history text or resend automatically.
 const promptOutbox=new Map();
+const firstPromptStorage='pi-coffee.first-prompts.v1';
+const firstPromptId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(value);
+function persistFirstPrompts(){
+  if(!currentUser)return false;
+  const pending=[...promptOutbox].filter(([,item])=>item.savedFirst&&item.user===currentUser);
+  try{
+    if(!pending.length)sessionStorage.removeItem(firstPromptStorage);
+    else {
+      const saved=JSON.stringify({owner:currentUser,rows:pending.map(([id,item])=>({
+        id,task:item.task,text:item.text,recoveryGeneration:item.recoveryGeneration,bindingEpoch:item.bindingEpoch,
+      }))});
+      if(saved.length>2*1024*1024)return false;
+      sessionStorage.setItem(firstPromptStorage,saved);
+    }
+    return true;
+  }catch{return false;}
+}
+function restoreFirstPrompts(){
+  if(!currentUser)return;
+  try{
+    const raw=sessionStorage.getItem(firstPromptStorage);
+    if(!raw || raw.length>2*1024*1024)return;
+    const saved=JSON.parse(raw);
+    if(saved.owner!==currentUser){sessionStorage.removeItem(firstPromptStorage);return;}
+    if(!Array.isArray(saved.rows))return;
+    for(const row of saved.rows.slice(-20)){
+      if(!row || !firstPromptId(row.id)||!firstPromptId(row.task)||typeof row.text!=='string'||!row.text||promptOutbox.has(row.id))continue;
+      promptOutbox.set(row.id,{task:row.task,text:row.text,user:currentUser,images:[],bytes:new TextEncoder().encode(row.text).byteLength,
+        recoveryGeneration:firstPromptId(row.recoveryGeneration)?row.recoveryGeneration:null,
+        bindingEpoch:firstPromptId(row.bindingEpoch)?row.bindingEpoch:null,savedFirst:true,uncertain:true,checkReceipt:true,
+        reason:'上次发送后页面中断，尚未确认 Host 是否收到'});
+    }
+  }catch{ /* Invalid storage must not block signing in. */ }
+}
 let latestCodexSubmission=null;
 const promptReceiptStatus=$('#prompt-receipt');
 
@@ -363,6 +397,7 @@ function confirmPromptDelivery(id) {
   if(item?.optimistic)delete item.optimistic.pendingRequestId;
   item?.card?.remove();
   promptOutbox.delete(id);
+  if(item?.savedFirst)persistFirstPrompts();
   if(pendingDelivery===id)pendingDelivery=null;
 }
 function belongsToOpenPrompt(item) {
@@ -425,7 +460,7 @@ function renderUncertainPrompts(){
       ui.prompt.value=item.text;attachments=item.images.slice();renderAttachments();autoGrow();refreshComposer();ui.prompt.focus();
     };
     const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='已核查，移除此提示';
-    dismiss.onclick=()=>{promptOutbox.delete(id);card.remove();};card.append(recover,dismiss);
+    dismiss.onclick=()=>{promptOutbox.delete(id);if(item.savedFirst)persistFirstPrompts();card.remove();};card.append(recover,dismiss);
   }
 }
 const pendingRenames=new Map();
@@ -1796,6 +1831,7 @@ async function whoAmI(epoch, signal) {
     if(previousUser!==currentUser)resetReleaseStatus();
     if(previousUser!==currentUser && disposeFilePreview)closeWorkspaceDetail();
     if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();clearPromptReceiptStatus();resetThread();}
+    if(previousUser!==currentUser)restoreFirstPrompts();
     engineDirectory.setScope(currentUser ?? 'local');
     completionReads.setScope(currentUser);conversationRepository.setScope(currentUser);conversationModels.setScope(currentUser);
     if(currentUser)loginCoffee.play(currentUser);
@@ -1824,7 +1860,7 @@ async function whoAmI(epoch, signal) {
   }
 }
 function revokeCachedIdentity({discardDrafts=false}={}){
-  if(discardDrafts)textDrafts.clear();
+  if(discardDrafts){textDrafts.clear();try{sessionStorage.removeItem(firstPromptStorage);}catch{ /* Optional storage. */ }}
   else flushTextDraft();
   textDrafts.setScope(null);
   resetReleaseStatus();
@@ -2250,7 +2286,6 @@ function handleFrame(frame, ws) {
       activeId = frame.sessionId;
       if(creationRequest?.id===activeId&&creationRequest.owner===currentUser&&creationRequest.engine===engine&&creationRequest.settings){
         applyCreationSettings(creationRequest.settings,engine);
-        creationRequest=null;saveCreation();
       }
       if(selectedPreparation()?.id===activeId)preparingCreation=null;
       activeRecoveryGeneration=frame.recoveryGeneration||null;
@@ -3660,7 +3695,13 @@ function submitPrompt(text, images) {
   const bytes=new TextEncoder().encode(JSON.stringify(frame)).byteLength;
   if(bytes>1024*1024){toast('消息或图片超出发送上限，请缩小图片或拆分内容；内容仍保留在输入框',6000);return false;}
   if(promptOutbox.size>=20 || [...promptOutbox.values()].reduce((sum,item)=>sum+item.bytes,bytes)>8*1024*1024){toast('请先核查并处理未确认消息，内容仍保留在输入框',6000);return false;}
-  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false,recoveryGeneration:activeRecoveryGeneration,bindingEpoch:activeBindingEpoch});
+  const first=Boolean(currentUser&&activeId&&creationRequest?.owner===currentUser&&creationRequest.id===activeId);
+  const savedFirst=first&&mode==='prompt'&&!files.length&&!images?.length;
+  promptOutbox.set(frame.requestId,{task:activeId,user:currentUser,text:wireText,images:(frame.images||[]).map(({type,data,mimeType})=>({type,data,mimeType})),bytes,uncertain:false,recoveryGeneration:activeRecoveryGeneration,bindingEpoch:activeBindingEpoch,savedFirst});
+  if(savedFirst&&!persistFirstPrompts()){
+    promptOutbox.delete(frame.requestId);toast('无法保存首条消息的发送凭据，内容仍保留在输入框');return false;
+  }
+  if(first){creationRequest=null;saveCreation();}
   if(engine==='codex'&&mode==='prompt'){
     latestCodexSubmission={id:frame.requestId,task:activeId,user:currentUser,
       recoveryGeneration:activeRecoveryGeneration,bindingEpoch:activeBindingEpoch,phase:null};

@@ -175,6 +175,11 @@ If the creation page reloads before adopting the task route, the Browser matches
 its saved creation ID and draft against the authenticated owner's ready task and
 returns to that task with the draft in the composer. It does not create another
 task or send the draft without a fresh Send action.
+Keep the initial model settings until the first submission. Before sending a
+text-only first prompt, save its request ID and text in the authenticated tab.
+After reload or reauthentication, reconcile that same request with the Host.
+While admission is unknown, show the original input for manual recovery rather
+than sending it again. Host acknowledgment or explicit dismissal clears it.
 
 The Browser waits at most 130 seconds for creation confirmation. If confirmation
 is unavailable, restore the first message and attachments to the composer, release
