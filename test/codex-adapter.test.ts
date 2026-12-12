@@ -272,6 +272,7 @@ describe("Codex app-server adapter", () => {
       expect(frame.current).toEqual({provider:'codex',id:'gpt-fake-mini'});
       expect(frame.models.find((model:any)=>model.id==='gpt-fake')).toMatchObject({thinkingLevels:['low','medium','high'],defaultThinkingLevel:'medium'});
       expect(frame.models.find((model:any)=>model.id==='gpt-fake-mini')).toMatchObject({thinkingLevels:[]});
+      expect(frame.models.some((model:any)=>/^gpt-5\.6(?:-|$)/.test(model.id))).toBe(false);
       expect(frame.models.find((model:any)=>model.id==='gpt-6.3-astra')).toMatchObject({thinkingLevels:['low','medium','high','xhigh','max','ultra','persistent']});
       expect(await factory.list()).toEqual([]);
     }finally{ws.close();await host.close();}

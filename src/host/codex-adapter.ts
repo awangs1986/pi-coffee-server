@@ -1467,7 +1467,8 @@ function codexModelChoices(result:Obj,configuredModel?:string,configuredEffort?:
     const currentId = typeof current?.model === "string" ? current.model : configuredModel;
     const levels = efforts(current);
     const level = configuredEffort ?? (typeof current?.defaultReasoningEffort === "string" ? current.defaultReasoningEffort : levels[0] ?? "medium");
-    const choices: PiModels["models"] = data.filter((model) => model.hidden !== true).map((model) => ({
+    const retired = (id: unknown) => typeof id === 'string' && /^gpt-5\.6(?:-|$)/.test(id);
+    const choices: PiModels["models"] = data.filter((model) => model.hidden !== true && !retired(model.model ?? model.id)).map((model) => ({
       provider: "codex",
       id: String(model.model ?? model.id),
       thinkingLevels: efforts(model),
@@ -1479,7 +1480,7 @@ function codexModelChoices(result:Obj,configuredModel?:string,configuredEffort?:
     }));
     // A custom model_provider (config.toml) can name models the built-in
     // catalog does not know; the configured one must still be selectable.
-    if (currentId !== undefined && !choices.some((choice) => choice.id === currentId)) choices.unshift({ provider: "codex", id: currentId });
+    if (currentId !== undefined && !retired(currentId) && !choices.some((choice) => choice.id === currentId)) choices.unshift({ provider: "codex", id: currentId });
     return {
       models: choices,
       current: currentId === undefined ? null : { provider: "codex", id: currentId },

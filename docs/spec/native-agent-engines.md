@@ -12,6 +12,9 @@ contract.
 
 The qualified stable CLI is 0.177.3. Native `model/list` supplies
 `gpt-6.3-astra` and its `persistent` reasoning option after `ultra`.
+The owner-retired GPT-5.6 family is excluded from selectable models. Existing
+thread selections remain visible as current metadata without being re-added to
+the choices or silently replaced.
 Both the model menu and reasoning menu use native per-model capabilities;
 the footer abbreviates persistent as `per`. Store and resume the exact selection.
 Existing conversations retain their choices. New-task default remains
