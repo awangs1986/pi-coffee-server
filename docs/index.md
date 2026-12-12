@@ -354,3 +354,5 @@ Latest-history selection regression and acceptance: [2026-10-04 evidence](review
 - [Personal backup on current main, v0.81](reviews/backup-current-main-20261104.md): PR #151 integration preserves speech recovery, Pi 1.4 and the MISHU #17 source; production backup setup and current Codex format qualification remain explicit gates.
 
 - [GitHub email privacy repair](spec/github-accounts.md#github-email-privacy-repair--2026-11-05-server-160): automatic bounded GH007 repair during task creation and push, preserving shared history and local recovery references; Server #160.
+
+- Server 1.21: [Codex 0.177.3, Astra 6.3 and persistent reasoning](spec/native-agent-engines.md#codex-01773-and-astra-63--2026-12-12); includes [first-message recovery](spec/conversation-workspaces.md#first-message-readiness-2026-10-22).

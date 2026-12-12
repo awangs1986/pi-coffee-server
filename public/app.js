@@ -901,7 +901,7 @@ function renderAgentTrigger() {
   const display=visibleModels(),model = display?.current?.id;
   ui.agentName.textContent = existing ? (model ? Array.from(model).slice(0, 12).join('') : '模型加载中') : engineName(agent);
   const effort=existing&&model?display?.thinkingLevel:'';
-  ui.agentEffort.textContent=effort?({off:'off',none:'off',minimal:'min',low:'low',medium:'med',high:'hig',xhigh:'xhi',max:'max',ultra:'ult'}[effort]||Array.from(effort).slice(0,3).join('')):'';
+  ui.agentEffort.textContent=effort?({off:'off',none:'off',minimal:'min',low:'low',medium:'med',high:'hig',xhigh:'xhi',max:'max',ultra:'ult',persistent:'per'}[effort]||Array.from(effort).slice(0,3).join('')):'';
   ui.agentEffort.classList.toggle('hidden',!effort);
   ui.agentEffort.title=effort?`思考强度：${effort}`:'';
   for (const icon of ui.agentBtn.querySelectorAll('svg')) icon.classList.toggle('hidden', existing);

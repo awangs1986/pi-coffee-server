@@ -373,6 +373,7 @@ rl.on("line", (line) => {
       return reply({ data: [
         ...(process.env.FAKE_FORK_DEFAULT_MODEL?[{id:'gpt-6.1-sol',model:'gpt-6.1-sol',displayName:'Sol',defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium',description:''}],inputModalities:['text']}]:[]),
         { id: "gpt-fake", model: "gpt-fake", serviceTiers:[{id:"fast",name:"Fast",description:"Fixture tier"}], displayName: "Fake", description: "", hidden: false, isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: [{ reasoningEffort: "low", description: "" }, { reasoningEffort: "medium", description: "" }, { reasoningEffort: "high", description: "" }], inputModalities: ["text", "image"] },
+        {id:'gpt-6.3-astra',model:'gpt-6.3-astra',hidden:false,isDefault:false,defaultReasoningEffort:'medium',supportedReasoningEfforts:['low','medium','high','xhigh','max','ultra','persistent'].map(reasoningEffort=>({reasoningEffort,description:''}))},
         { id: "gpt-fake-mini", model: "gpt-fake-mini", displayName: "Fake mini", description: "", hidden: false, isDefault: false, defaultReasoningEffort: "low", supportedReasoningEfforts: [], inputModalities: ["text"] },
       ], nextCursor: null });
     case "review/start": {

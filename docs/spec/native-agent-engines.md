@@ -8,6 +8,24 @@ Current P1 contract: [Agent availability](workbench-p1.md#agent-availability).
 version, authentication, settings and capability boundaries are defined in that
 contract.
 
+## Codex 0.177.3 and Astra 6.3 — 2026-12-12
+
+The qualified stable CLI is 0.177.3. Native `model/list` supplies
+`gpt-6.3-astra` and its `persistent` reasoning option after `ultra`.
+Both the model menu and reasoning menu use native per-model capabilities;
+the footer abbreviates persistent as `per`. Store and resume the exact selection.
+Existing conversations retain their choices. New-task default remains
+`gpt-6.2-sol` with medium reasoning, as previously selected by the owner.
+Astra 6.3 availability does not authorize automatically enabling persistent mode
+or creating/delegating model work during release qualification.
+
+This release includes prepared Work route/draft recovery and the durable
+text-only first-prompt receipt from the first-message follow-up (#161).
+MISHU remains disabled. The 272K/maximum context presets, native search,
+authentication, unrestricted permissions and separate Pi packages are preserved.
+Use a separate pinned CLI runtime for rollback; activation and exact-commit
+verification are separate from package installation.
+
 ## Codex 0.170.0 and GPT-6.2 defaults — 2026-11-18
 
 Tracking: [Server #168](https://github.com/awangs1986/pi-coffee-server/issues/168).

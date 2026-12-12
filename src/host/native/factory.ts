@@ -310,7 +310,7 @@ export class NativeAgentFactory implements AgentSessionFactory {
         if(version==="1.5.19")return this.antigravityReadiness({...original,version},config);
         return {...original,...(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)?{version}:{}),status:'unsupported',reason:'Antigravity requires the verified CLI release 1.5.19'};
       }
-      const supported=original.id==="grok" ? /\b1\.0\.46\b/.test(version) : original.id==="cursor" ? /^2026\.10\.01-e373342$/.test(version) : original.id==="codex" ? /^codex-cli 0\.(154\.0|156\.1|159\.1|163\.0|170\.0)$/.test(version) : /\b2\.1\.280\b/.test(version);
+      const supported=original.id==="grok" ? /\b1\.0\.46\b/.test(version) : original.id==="cursor" ? /^2026\.10\.01-e373342$/.test(version) : original.id==="codex" ? /^codex-cli 0\.(154\.0|156\.1|159\.1|163\.0|170\.0|177\.3)$/.test(version) : /\b2\.1\.280\b/.test(version);
       if(!supported)return {...original,version,available:false,status:"unsupported",reason:"Unsupported native CLI version; use the verified release"};
       try {
         const ready=await this.authentication(original.id as "codex"|"claude"|"cursor"|"grok",config);

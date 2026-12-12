@@ -270,8 +270,19 @@ describe("Codex app-server adapter", () => {
       expect(frame.current).toEqual({provider:'codex',id:'gpt-fake-mini'});
       expect(frame.models.find((model:any)=>model.id==='gpt-fake')).toMatchObject({thinkingLevels:['low','medium','high'],defaultThinkingLevel:'medium'});
       expect(frame.models.find((model:any)=>model.id==='gpt-fake-mini')).toMatchObject({thinkingLevels:[]});
+      expect(frame.models.find((model:any)=>model.id==='gpt-6.3-astra')).toMatchObject({thinkingLevels:['low','medium','high','xhigh','max','ultra','persistent']});
       expect(await factory.list()).toEqual([]);
     }finally{ws.close();await host.close();}
+  });
+
+  it('persists Astra 6.3 persistent reasoning through the native adapter',async()=>{
+    const b=setup();mkdirSync(b.cwd,{recursive:true});const factory=b.factory({mappingFile:join(b.root,'bindings.json')});
+    const session=await factory.create({sessionId:'astra-persistent'});
+    await session.setModel('codex','gpt-6.3-astra');await session.setThinkingLevel('persistent');
+    expect(await session.getModels()).toMatchObject({current:{provider:'codex',id:'gpt-6.3-astra'},thinkingLevel:'persistent'});
+    await factory.close();
+    const resumed=await b.factory({mappingFile:join(b.root,'bindings.json')}).create({sessionId:'astra-persistent'});
+    expect(await resumed.getModels()).toMatchObject({current:{id:'gpt-6.3-astra'},thinkingLevel:'persistent'});
   });
 
   it.each([false, true])("retains the selected Codex model and effort across Host restart (prior turn: %s)", async priorTurn => {
