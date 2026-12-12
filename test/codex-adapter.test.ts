@@ -220,6 +220,7 @@ describe("Codex app-server adapter", () => {
       for (const factory of b.factories) await factory.close();
       rmSync(b.root, { recursive: true, force: true });
     }
+    vi.unstubAllEnvs();
   });
 
   it('reads the newest native window without resuming or exporting every old turn',async()=>{
@@ -259,6 +260,7 @@ describe("Codex app-server adapter", () => {
   });
 
   it("exposes the native model catalog over authenticated WS without creating a thread",async()=>{
+    vi.stubEnv('FAKE_ASTRA63_CATALOG','1');
     const b=setup();mkdirSync(b.cwd,{recursive:true});const factory=b.factory();
     const host=new HostServer({port:0,token:'catalog-test',factory});await host.start();
     const ws=new WebSocket(`ws://127.0.0.1:${host.address().port}/host`,{headers:{authorization:'Bearer catalog-test'}});
@@ -276,6 +278,7 @@ describe("Codex app-server adapter", () => {
   });
 
   it('persists Astra 6.3 persistent reasoning through the native adapter',async()=>{
+    vi.stubEnv('FAKE_ASTRA63_CATALOG','1');
     const b=setup();mkdirSync(b.cwd,{recursive:true});const factory=b.factory({mappingFile:join(b.root,'bindings.json')});
     const session=await factory.create({sessionId:'astra-persistent'});
     await session.setModel('codex','gpt-6.3-astra');await session.setThinkingLevel('persistent');
