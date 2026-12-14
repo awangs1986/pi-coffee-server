@@ -20,8 +20,10 @@ Pi PR #8 remains a separately versioned plugin source change; this does not upda
 - Execution: existing Host Session/native adapter, command acceptance and model
   lifecycle. Cache success never proves native prompt delivery.
 
-Switching saves a lightweight anchor/draft, invalidates old layout jobs and
-immediately displays available local content. It does not project the complete old
+Switching saves the draft, discards the outgoing reading anchor and older-page
+window, cancels old layout jobs and opens the latest line of the selected
+conversation. While that selection stays active, scrolling up preserves the
+reader's position through incoming updates. It does not project the complete old
 transcript, await a network response, or send an abort. Socket controls remain
 separate from the read-only synchronization pool. Recent conversations continue
 background synchronization with bounded concurrency and retry backoff.

@@ -32,7 +32,7 @@ export class ConversationSyncView {
   constructor({container, scroller, repository, context, onRendered = () => {}, onError = () => {}}) {
     Object.assign(this,{container,scroller,repository,context,onRendered,onError});
     this.scheduler=createRenderScheduler({budgetMs:4,onError});
-    this.nodes=new Map();this.processGroups=new Map();this.saved=new Map();this.generation=0;this.active=null;this.window=null;this.readingOlder=false;this.loading=false;this.olderBuffer=[];
+    this.nodes=new Map();this.processGroups=new Map();this.generation=0;this.active=null;this.window=null;this.readingOlder=false;this.loading=false;this.olderBuffer=[];
     this.anchor=new ScrollAnchor(scroller,container,{isCurrent:()=>Boolean(this.active)});
     this.userScrollUntil=0;this.scrollbarPressed=false;
     this.scroll=()=>{
@@ -55,17 +55,16 @@ export class ConversationSyncView {
     for(const type of ['pointerup','pointercancel'])scroller.ownerDocument.addEventListener(type,this.scrollbarUp,{passive:true});
   }
   capture() {return this.anchor.capture();}
-  save() {
-    if(!this.active)return;
-    this.saved.delete(this.active);this.saved.set(this.active,{anchor:this.capture(),window:this.window?{...this.window,entries:this.window.entries.map(entry=>({...entry}))}:null,olderBuffer:this.olderBuffer.map(entry=>({...entry})),readingOlder:this.readingOlder});
-    while(this.saved.size>5)this.saved.delete(this.saved.keys().next().value);
-  }
   select(id) {
     this.userScrollUntil=0;this.scrollbarPressed=false;
-    this.anchor.stopObserving();this.generation++;this.active=id;this.window=null;this.readingOlder=false;this.loading=false;this.olderBuffer=[];this.nodes.clear();this.processGroups.clear();
+    this.anchor.stopObserving();
+    // A native history frame can reselect the same id while the reader
+    // is already scrolling its preview. Only navigation resets that intent.
+    if (id !== this.active) this.anchor.followTail = true;
+    this.generation++;this.active=id;this.window=null;this.readingOlder=false;this.loading=false;this.olderBuffer=[];this.nodes.clear();this.processGroups.clear();
     this.root=null;this.scheduler.setView({...this.context(),conversationId:id,viewGeneration:this.generation});
   }
-  clear() {this.select(null);this.saved.clear();}
+  clear() {this.select(null);}
   ensureRoot() {
     if(this.root?.isConnected)return;
     this.nodes.clear();this.processGroups.clear();
@@ -79,8 +78,6 @@ export class ConversationSyncView {
   show(state,{force=false,follow=false,details}={}) {
     if(!this.active||state.conversationId!==this.active)return;
     if(!Array.isArray(state.entries))return;
-    const saved=this.saved.get(this.active);
-    if(!this.window&&!force&&saved?.readingOlder&&saved.window?.bindingEpoch===state.bindingEpoch){this.readingOlder=true;this.olderBuffer=saved.olderBuffer.slice();this.show(saved.window,{force:true});this.latest.hidden=false;if(saved.window.appliedRevision!==state.appliedRevision)void this.validateHistoryWindow(state);return;}
     if(this.window&&this.window.bindingEpoch!==state.bindingEpoch){this.nodes.clear();this.processGroups.clear();this.root?.remove();this.root=null;this.readingOlder=false;this.window=null;this.scheduler.setView({...this.context(),conversationId:this.active,epoch:state.bindingEpoch,viewGeneration:this.generation});}
     if(this.readingOlder&&!force){
       this.latest.hidden=true;
@@ -109,7 +106,8 @@ export class ConversationSyncView {
         return;
       }
     }
-    const first=!this.window;const anchor=first?(this.saved.get(this.active)?.anchor||{followTail:true}):this.capture();
+    const first = !this.window;
+    const anchor = follow || (first && this.anchor.followTail !== false) ? {followTail:true} : this.capture();
     this.window=state;this.ensureRoot();this.earlier.hidden=!state.olderCursor&&!this.olderBuffer.length;this.earlier.disabled=this.loading;
     const source=visibleEntries(state.entries),ids=new Set(source.map(keyOf));
     for(const [id,entry] of this.nodes)if(!ids.has(id)){this.scheduler.cancelEntity(id);entry.node.remove();this.nodes.delete(id);}
@@ -131,8 +129,8 @@ export class ConversationSyncView {
         if(previous)previous.node.replaceWith(entry.node);
         this.nodes.set(id,entry);
         this.layout(source);
-        this.restore(anchor,follow||anchor?.followTail);
-        this.anchor.observe(anchor||this.capture());
+        this.restore(anchor);
+        this.anchor.observe(anchor);
         this.onRendered(this.entries,state,entry);
       };
       if(first&&index===0)run();else this.scheduler.schedule({entityId:id,entityRevision:revision,priority:0,run});
@@ -214,5 +212,5 @@ export class ConversationSyncView {
     finally{if(generation===this.generation){this.loading=false;if(this.earlier)this.earlier.disabled=false;}}
   }
   get entries() {return [...this.root?.querySelectorAll('[data-entity-id]')||[]].map(node=>this.nodes.get(node.dataset.entityId)).filter(Boolean);}
-  dispose(){this.scheduler.dispose();this.anchor.disconnect();this.scroller.removeEventListener('scroll',this.scroll);for(const type of ['wheel','touchmove','keydown'])this.scroller.removeEventListener(type,this.scrollIntent);this.scroller.removeEventListener('pointerdown',this.scrollbarDown);for(const type of ['pointerup','pointercancel'])this.scroller.ownerDocument.removeEventListener(type,this.scrollbarUp);this.saved.clear();this.nodes.clear();this.processGroups.clear();}
+  dispose(){this.scheduler.dispose();this.anchor.disconnect();this.scroller.removeEventListener('scroll',this.scroll);for(const type of ['wheel','touchmove','keydown'])this.scroller.removeEventListener(type,this.scrollIntent);this.scroller.removeEventListener('pointerdown',this.scrollbarDown);for(const type of ['pointerup','pointercancel'])this.scroller.ownerDocument.removeEventListener(type,this.scrollbarUp);this.nodes.clear();this.processGroups.clear();}
 }

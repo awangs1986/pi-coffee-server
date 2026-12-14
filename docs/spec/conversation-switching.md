@@ -67,6 +67,12 @@ code units. Limits preserve the newest text and set an explicit truncation notic
 complete history remains on the Host. Page memory uses a 48 MiB conservative text and
 per-entry weight budget to retain five maximum-sized projected snapshots.
 
+Selecting a different conversation, including returning to one previously read,
+opens at its latest line. Discard the previous selection’s scroll offset and
+older-page window. A cached preview and its authoritative replacement both
+follow the tail unless the reader has scrolled up since selecting the task.
+Within a selection, preserve explicit reading and display-mode anchors.
+
 A cached conversation paints its latest 40 entries without waiting for auth/socket
 reconnection or Host history during a same-page switch. Older cached entries are
 readable in 40-entry pages; individual long entries expand in 8 Ki-character
@@ -334,7 +340,7 @@ repository, shows bounded memory/disk data, and admits indexed or native-history
 results for its selected conversation. Compatibility-native history cancels
 pending indexed render work before taking display ownership. Indexed synchronization
 and legacy event rendering do not compete to update the same body. Scroll intent,
-saved anchors and the explicit return-to-latest action retain their existing rules.
+in-view anchors and the explicit return-to-latest action retain their existing rules.
 
 Native attachment runs separately after local selection. It still verifies the
 current login before opening the execution socket: another browser tab may have

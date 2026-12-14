@@ -639,6 +639,50 @@ describe('actual app local-first live output', () => {
     expect(thread().querySelector('img, script, iframe')).toBeNull();
   });
 
+  it.each([1, 2] as const)('opens the latest line on A/B/A with protocol %i', async protocol => {
+    const app = await setup('codex', protocol);
+    const scroller = document.querySelector<HTMLElement>('#scroller')!;
+    let height = 1200;
+    let top = 0;
+    Object.defineProperties(scroller, {
+      scrollHeight: {get: () => height, configurable: true},
+      clientHeight: {value: 200, configurable: true},
+      scrollTop: {
+        get: () => top,
+        set: value => { top = Math.min(height - 200, value); },
+        configurable: true,
+      },
+    });
+    await app.select('a');
+    scroller.scrollTop = 350;
+    scroller.dispatchEvent(new Event('scroll'));
+    await app.select('b');
+    height = 1800;
+    choose('a');
+    await tick(150);
+    expect(thread().textContent).toContain(protocol === 1 ? 'HISTORY-a' : 'SYNC-a');
+    expect(scroller.scrollTop).toBe(1600);
+    if (protocol === 1) {
+      height = 2300;
+      const socket = app.sockets.at(-1)!;
+      socket.receive({type:'opened',engine:'codex',sessionId:'a',capabilities,state:{}});
+      socket.receive({type:'history',sessionId:'a',entries:[{kind:'assistant',text:'Newest reply'}]});
+      await tick(150);
+      expect(scroller.scrollTop).toBe(2100);
+
+      await app.select('b');
+      choose('a');
+      await tick();
+      scroller.scrollTop = 420;
+      scroller.dispatchEvent(new Event('scroll'));
+      const pending = app.sockets.at(-1)!;
+      pending.receive({type:'opened',engine:'codex',sessionId:'a',capabilities,state:{}});
+      pending.receive({type:'history',sessionId:'a',entries:[{kind:'assistant',text:'Updated reply'}]});
+      await tick(150);
+      expect(scroller.scrollTop).toBe(420);
+    }
+  });
+
   it('restores independent drafts and cached views while old and new sockets keep delivering frames', async () => {
     const app = await setup();
     const a = await app.select('a'); draft('draft for A');
@@ -839,13 +883,17 @@ it('retains uncertain prompt recovery across durable conversation switches and r
   expect(allFrames.filter(frame => frame.type === 'prompt')).toHaveLength(1);
 });
 
-it('restores the older visible window when switching away and back', async () => {
+it('returns to the latest window after switching away and can still page back', async () => {
   const app = await setup('codex', 2); app.syncStates.get('a')!.olderCursor = 'older-a';
   await app.select('a'); await tick(500);
   app.network.custom = url => url.includes('/a/page?cursor=older-a') ? Promise.resolve(new Response(JSON.stringify({ ...app.snapshot('a'), olderCursor: null, entries: [{ kind: 'assistant', id: 'older-a-entity', entityRevision: '1', text: 'RETURN-TO-THIS-OLDER-PAGE' }] }), { status: 200 })) : null;
   document.querySelector<HTMLButtonElement>('.history-page-trigger')!.click(); await tick(150);
   expect(thread().textContent).toContain('RETURN-TO-THIS-OLDER-PAGE');
   await app.select('b'); await app.select('a'); await tick(500);
+  expect(thread().textContent).toContain('SYNC-a');
+  expect(thread().textContent).not.toContain('RETURN-TO-THIS-OLDER-PAGE');
+  document.querySelector<HTMLButtonElement>('.history-page-trigger')!.click();
+  await tick(150);
   expect(thread().textContent).toContain('RETURN-TO-THIS-OLDER-PAGE');
 });
 

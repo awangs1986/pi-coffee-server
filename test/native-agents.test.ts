@@ -787,13 +787,15 @@ it('shows a recent conversation before the new socket replies and reconciles aut
  choose('Recent A');await vi.advanceTimersByTimeAsync(20);
  app.sockets.at(-1).receive({type:'opened',sessionId:'recent-a',engine:'pi',state:{isStreaming:false}});
  app.sockets.at(-1).receive({type:'history',sessionId:'recent-a',entries:[{kind:'user',text:'cached visible marker'}]});
- document.querySelector('#scroller')!.scrollTop=123;
+ const scroller=document.querySelector<HTMLElement>('#scroller')!;
+ Object.defineProperty(scroller,'scrollHeight',{configurable:true,value:900});
+ scroller.scrollTop=123;
  choose('Recent B');await vi.advanceTimersByTimeAsync(20);
  app.sockets.at(-1).receive({type:'opened',sessionId:'recent-b',engine:'pi',state:{isStreaming:false}});
  app.sockets.at(-1).receive({type:'history',sessionId:'recent-b',entries:[{kind:'user',text:'other conversation'}]});
  choose('Recent A');
  expect(document.querySelector('#thread')!.textContent).toContain('cached visible marker');
- expect(document.querySelector('#scroller')!.scrollTop).toBe(123);
+ expect(scroller.scrollTop).toBe(scroller.scrollHeight);
  expect(document.querySelector('#thread')!.hasAttribute('inert')).toBe(false);
  expect(document.querySelector<HTMLButtonElement>('#send')!.disabled).toBe(true);
  await vi.advanceTimersByTimeAsync(20);

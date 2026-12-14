@@ -144,8 +144,13 @@ function requestConversationSync(){
   syncHintTimer=setTimeout(()=>{syncHintTimer=null;if(user===currentUser)void conversationRepository.sync(id,{priority:0}).catch(()=>{});},75);
 }
 const conversationDisplay=new ConversationDisplay({onState:state=>{completionIndexState=state;maybeReadCompletion();},repository:conversationRepository,view:syncedView,status:syncStatus,renderNative:frame=>{
-  const scroll=previewScroll===null?null:ui.scroller.scrollTop;
-  renderHistory(frame);restoreDisplayAnchor();if(scroll!==null)ui.scroller.scrollTop=scroll;
+  // Only a reader who scrolled up in this preview should keep a pixel offset.
+  const readingPreview = previewVisible && syncedView.anchor.followTail === false;
+  const top = ui.scroller.scrollTop;
+  renderHistory(frame);
+  if (readingPreview) ui.scroller.scrollTop = top;
+  restoreDisplayAnchor();
+  if (!readingPreview && nearBottom()) syncedView.anchor.observe({followTail:true});
 }});
 function selectConversationView(id){
   goalControls.reset();
@@ -227,7 +232,7 @@ const thinkingLabel=level=>level==='medium'?'med':level;
 let entries = [], historyBatch=null;
 const recentConversations=new RecentConversations();
 const previewStore=new ConversationPreviewStore();
-let previewScroll=null, visiblePreviewFingerprint, historyPrefix=[], historyTruncated=false, previewTimer=null;
+let previewVisible=false, visiblePreviewFingerprint, historyPrefix=[], historyTruncated=false, previewTimer=null;
 const CACHE_CLEAR_KEY='pi-coffee.preview-clear.v1';
 function announceCacheClear(kind='identity'){try{localStorage.setItem(CACHE_CLEAR_KEY,`${kind}:${Date.now()}:${Math.random()}`);}catch{}}
 const previewKey=id=>JSON.stringify([currentUser,id]);
@@ -247,7 +252,7 @@ function invalidatePreview(id){
   if(id===activeId){conversationDisplay.invalidate(id);resetThread();}
   recentConversations.delete(previewKey(id));
   void previewStore.delete(currentUser,id);
-  if(id===activeId && previewScroll!==null)resetThread();
+  if(id===activeId && previewVisible)resetThread();
 }
 function clearPreviews(){
   conversationModels.clear();modelPreview=null;models=null;renderAgentSettings();
@@ -258,7 +263,7 @@ function rememberRecentThread(){
   // Project source strings, never serialize the outgoing DOM or persist file-grant URLs.
   const safe=entries.slice(-40).filter(entry=>!entry.cacheOmit&&!entry.pendingRequestId).map(entry=>({kind:entry.k,name:entry.name,text:entry.k==='tool'?String(entry.result||''):String(entry.text||'')}));
   const bounded=boundedTranscriptWindow(safe);
-  const snapshot=createConversationPreview((Array.isArray(bounded)?bounded:bounded.entries).map(entry=>({k:entry.kind,name:entry.name,text:entry.text})),ui.scroller.scrollTop);
+  const snapshot=createConversationPreview((Array.isArray(bounded)?bounded:bounded.entries).map(entry=>({k:entry.kind,name:entry.name,text:entry.text})));
   snapshot.truncated ||= historyTruncated || historyPrefix.length>0 || entries.length>40;
   snapshot.fingerprint=previewFingerprint(activeId);snapshot.displayMode=displayMode;snapshot.displayProjection=2;
   const bytes=snapshot.entries.reduce((sum,item)=>sum+item.text.length*2+128,256);
@@ -266,11 +271,6 @@ function rememberRecentThread(){
   const user=currentUser,id=activeId;
   clearTimeout(previewTimer);previewTimer=null;
   void previewStore.put(user,id,snapshot);
-}
-function saveVisiblePosition(){
-  syncedView.save();
-  const cached=activeId&&recentConversations.get(previewKey(activeId));
-  if(cached)cached.scroll=ui.scroller.scrollTop;
 }
 function scheduleRecentThread(){
   if(previewTimer!==null)return;
@@ -283,8 +283,8 @@ function displayPreview(id,snapshot){
   // binding whose task is now absent. Wait for authoritative history instead.
   if(!previewAllowed(id) || (workspaceState&&(snapshot.fingerprint||fingerprint)&&fingerprint!==snapshot.fingerprint)){invalidatePreview(id);return false;}
   if(!conversationDisplay.preview(()=>{renderConversationPreview(ui.thread,snapshot);return true;}))return false;
-  previewScroll=snapshot.scroll;visiblePreviewFingerprint=snapshot.fingerprint;
-  ui.scroller.scrollTop=snapshot.scroll;
+  previewVisible=true;visiblePreviewFingerprint=snapshot.fingerprint;
+  scrollToEnd();
   ui.thread.removeAttribute('inert');
   return true;
 }
@@ -296,7 +296,7 @@ function showRecentThread(id){
   if(!currentUser)return;
   const user=currentUser,selection=taskSelectionEpoch;
   void previewStore.get(user,id).then(snapshot=>{
-    if(!snapshot||user!==currentUser||selection!==taskSelectionEpoch||id!==activeId||historyReady||conversationDisplay.hasIndex||previewScroll!==null)return;
+    if(!snapshot||user!==currentUser||selection!==taskSelectionEpoch||id!==activeId||historyReady||conversationDisplay.hasIndex||previewVisible)return;
     recentConversations.put(previewKey(id),snapshot,snapshot.entries.reduce((n,e)=>n+e.text.length*2+128,256));
     displayPreview(id,snapshot);
   });
@@ -1006,7 +1006,7 @@ function resetThread({preserveQueue=false}={}) {
   lastUserText='';
   viewScheduler.setView(currentRenderView());
   pendingAssistantRenders.clear();pendingToolFills.clear();
-  previewScroll=null;visiblePreviewFingerprint=undefined;historyPrefix=[];historyTruncated=false;
+  previewVisible=false;visiblePreviewFingerprint=undefined;historyPrefix=[];historyTruncated=false;
   if(!preserveQueue)queueControls.reset();
   ui.thread.innerHTML = '';
   nativeItems.clear();nativeCursor=0;
@@ -1857,7 +1857,7 @@ async function whoAmI(epoch, signal) {
     ui.userBtn.classList.toggle('hidden', !info.auth);
     ui.userName.textContent = info.user?.login || currentUser || '';
     ui.userBtn.disabled = !info.auth;
-    if(activeId && !historyReady && previewScroll===null){
+    if(activeId && !historyReady && !previewVisible){
       if(previousUser!==currentUser || syncedView.active!==activeId)selectConversationView(activeId);
       showRecentThread(activeId);
     }
@@ -1903,7 +1903,7 @@ function revokeCachedIdentity({discardDrafts=false}={}){
 window.addEventListener('storage',event=>{
   if(completionReads.key()&&(event.key===null||event.key?.startsWith(completionReads.key()))){completionReads.refresh();renderSessionList();return;}
   if(event.key!==CACHE_CLEAR_KEY)return;
-  if(event.newValue?.startsWith('cache:')){void clearPreviews();if(previewScroll!==null)resetThread();connect();return;}
+  if(event.newValue?.startsWith('cache:')){void clearPreviews();if(previewVisible)resetThread();connect();return;}
   revokeCachedIdentity({discardDrafts:true});void clearPreviews();connect();
 });
 ui.userBtn.addEventListener('click', async () => {
@@ -2307,7 +2307,7 @@ function handleFrame(frame, ws) {
       queuedRequests.clear();
       rememberTask(activeId);
       statsCache = null;
-      if(previewScroll===null&&!conversationDisplay.hasIndex)resetThread();
+      if(!previewVisible&&!conversationDisplay.hasIndex)resetThread();
       clearExtensionUi();
       if(!sameTransfer)resetTransfers();
       void loadWorkspace();
@@ -3804,7 +3804,7 @@ function applyConversationSelection(id) {
     if(id===activeId&&opened)return false;
   }
   closeMenu();sshmeDraftId=null;
-  saveVisiblePosition();saveComposerDraft();disconnectExecution();clearPromptReceiptStatus();
+  saveComposerDraft();disconnectExecution();clearPromptReceiptStatus();
   preparingCreation=null;
   skillPanel.close();resetSlashCommands();skillReloadScope=null;
   setSearchOpen(false);closeTaskDetails();setWorkspaceOpen(false);closeDiffDialog();clearExtensionUi();
@@ -3947,7 +3947,7 @@ async function loadWorkspace() {
     const previous=workspaceState;workspaceState=data;takeoverControls.sync(currentTask());forkControls.sync();
     for(const task of previous?.conversations||[])if(!data.conversations.some(c=>c.id===task.id))invalidatePreview(task.id);
     for(const task of data.conversations||[]){const saved=recentConversations.get(previewKey(task.id));if(saved&&saved.fingerprint!==previewFingerprint(task.id))invalidatePreview(task.id);}
-    if(previewScroll!==null&&(visiblePreviewFingerprint||previewFingerprint(activeId))&&visiblePreviewFingerprint!==previewFingerprint(activeId))invalidatePreview(activeId);
+    if(previewVisible&&(visiblePreviewFingerprint||previewFingerprint(activeId))&&visiblePreviewFingerprint!==previewFingerprint(activeId))invalidatePreview(activeId);
     for(const task of data.conversations||[])if(task.archived||task.workspaceRemoved||task.cleanupStarted)invalidatePreview(task.id);
     for(const id of data.legacyArchived||[])invalidatePreview(id);
     for(const task of data.conversations||[])conversationModels.get(task.id,{engine:task.engine||'pi',fingerprint:previewFingerprint(task.id)});
