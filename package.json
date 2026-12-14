@@ -1,6 +1,6 @@
 {
   "name": "pi-coffee-server",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "private": true,
   "description": "PI Coffee: Browser, Web gateway and native Agent Host",
   "type": "module",
@@ -36,7 +36,6 @@
     "pi-antigravity": "0.15.0",
     "pi-coffee-harness": "http://gitea:3000/awangs/pi-coffee/releases/download/candidates%2Fpi-1.6.0-3d61b424/pi-coffee-harness-0.3.5.tgz",
     "pi-coffee-lsp": "http://gitea:3000/awangs/pi-coffee/releases/download/candidates%2Fpi-1.4.0-dcbcc743/pi-coffee-lsp-0.4.8.tgz",
-    "pi-coffee-mishu": "http://gitea:3000/awangs/pi-coffee-mishu/releases/download/candidates%2Fpi-1.6.0-1cc31cbe/pi-coffee-mishu-0.4.0-experience.3.tgz",
     "pi-goalplus": "http://gitea:3000/awangs/pi-coffee/releases/download/candidates%2Fpi-1.6.0-3d61b424/pi-goalplus-0.1.1.tgz",
     "pi-subagents": "0.89.2",
     "pi-web-access": "0.48.0",

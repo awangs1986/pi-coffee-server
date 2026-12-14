@@ -23,7 +23,7 @@ import {MishuStateError} from './mishu-state.js';
 import {readReleaseIdentity} from '../shared/release.js';
 import {readDiskBackupStatus} from './disk-backup-monitor.js';
 import {runLifecycle} from '../shared/run-lifecycle.js';
-import {MishuCoordinator} from './mishu.js';
+import type {MishuCoordinator} from './mishu.js';
 import {createRequire} from 'node:module';
 import {dirname} from 'node:path';
 import type {GitHubAccounts} from './github-accounts.js';
@@ -243,7 +243,8 @@ export class HostServer {
     this.peerAccess = new PeerAccess(options.collaborationScopes);
     this.conversationIndexRoot=options.conversationIndexRoot;
     this.syncV2Enabled=options.syncProtocolV2??process.env.PI_COFFEE_SYNC_V2!=="off";
-    this.mishuEnabled=options.mishuEnabled??process.env.PI_COFFEE_MISHU!=="off";
+    const requested = options.mishuEnabled ?? (process.env.PI_COFFEE_MISHU === "on");
+    this.mishuEnabled = requested && Boolean(this.mishuExtension());
     this.factory = options.factory;
     this.host = options.host ?? "127.0.0.1";
     this.port = options.port ?? 8788;
@@ -675,7 +676,7 @@ export class HostServer {
           ? PI_ONLY_ENGINES.map(({ id, name }) => ({ id, name }))
           : await factory.engines?.() ?? PI_ONLY_ENGINES;
         json(res, 200, {
-          runtime: this.options.runtimeStatus?.(), independentReadiness: req.url === '/api/engines/directory' || undefined, engines, chatEngines: CHAT_ENGINES,
+          runtime: this.options.runtimeStatus?.(), independentReadiness: req.url === '/api/engines/directory' || undefined, engines, chatEngines: CHAT_ENGINES, mishuEnabled: this.mishuEnabled,
           contextResetEngines: factory.contextResetEngines?.() ?? (factory.prepareContextReset ? ['pi'] : []),
           takeover: Boolean(factory.prepareTakeover), clearChatContext: Boolean(factory.prepareContextReset),
           forkModes: Object.fromEntries(PI_ONLY_ENGINES.map(({ id }) => [id, factory.forkModes?.(id) ?? []])),
@@ -965,7 +966,16 @@ export class HostServer {
       const speech=scope.workspaces&&process.env.PI_COFFEE_COMPLETION_SPEECH!=='off'?createCompletionSpeech(join(scope.workspaces.root,'.coffee','completion-speech'),scope.workspaces,()=>scope.factory.list()):undefined;
       const sharedPreparation=scope.workspaces?this.preparationScopes.get(scope.workspaces):undefined;
       const lifecycleLocks=sharedPreparation?.locks??new Set<string>();
-      const mishu=this.mishuEnabled&&scope.workspaces?new MishuCoordinator(join(scope.workspaces.root,'.coffee','mishu'),scope.workspaces,lifecycleLocks,scope.factory.mishuSourceCapabilities?.bind(scope.factory)):undefined;
+      let mishu: MishuCoordinator | undefined;
+      if (this.mishuEnabled && scope.workspaces) {
+        const {MishuCoordinator} = await import('./mishu.js');
+        mishu = new MishuCoordinator(
+          join(scope.workspaces.root, '.coffee', 'mishu'),
+          scope.workspaces,
+          lifecycleLocks,
+          scope.factory.mishuSourceCapabilities?.bind(scope.factory),
+        );
+      }
       const answerDeliveries = scope.workspaces ? new AnswerDeliveries(scope.workspaces, id => {
         for (const socket of this.sockets) if (socket.user === user && socket.sessionId === id) {
           socket.send({v:1,type:'answer_deliveries_changed',sessionId:id});
@@ -1365,7 +1375,7 @@ class HostSocket implements SessionSink {
   onClose: () => void = () => undefined;
 
 
-  constructor(socket: WebSocket, slot: Promise<UserSlot>, transfer?: TransferServer, private readonly registerTransfer?: (scope: string, sessionId: string) => void, private readonly metadataTimeoutMs=10000,private readonly syncV2Enabled=true,private readonly trackOperation:(work:Promise<unknown>)=>void=()=>undefined,private readonly mishuEnabled=true) {
+  constructor(socket: WebSocket, slot: Promise<UserSlot>, transfer?: TransferServer, private readonly registerTransfer?: (scope: string, sessionId: string) => void, private readonly metadataTimeoutMs=10000,private readonly syncV2Enabled=true,private readonly trackOperation:(work:Promise<unknown>)=>void=()=>undefined,private readonly mishuEnabled=false) {
 
     this.socket = socket;
     this.slot = slot;

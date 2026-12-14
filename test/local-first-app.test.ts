@@ -1250,6 +1250,11 @@ describe('confirmed composer settings and nested MISHU navigation',()=>{
     expect(allFrames.filter(f=>f.type==='set_model')).toHaveLength(1);
     expect(allFrames.some(f=>f.type==='prompt')).toBe(false);
   });
+  it('hides secretary controls when the Host does not advertise MISHU',async()=>{
+    await setup();
+    expect(document.querySelector('.mishu-menu-wrap')!.classList.contains('hidden')).toBe(true);
+
+  });
   it('keeps all MISHU actions under one secondary entry and supports keyboard dismissal',async()=>{
     await setup();document.querySelector<HTMLButtonElement>('.login-coffee-skip')?.click();click('#brand-menu-btn');
     expect(document.querySelector('#mishu-submenu')!.classList.contains('hidden')).toBe(true);

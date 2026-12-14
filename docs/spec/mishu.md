@@ -1,5 +1,24 @@
 # MISHU for explicitly enabled secretary conversations
 
+## Server 1.22 — optional installation and default-off execution
+
+Default npm installs, builds, Host startup and ordinary Pi sessions require no
+MISHU package. The MIT declarations in `src/host/optional-policy` describe
+the 0.4.0-experience.3 boundary for TypeScript only. Runtime policy still
+belongs to the independently maintained plugin.
+
+For service use, only an explicit `PI_COFFEE_MISHU=on` and a separately
+installed compatible package allow coordination. Missing packages, unset or
+other values and emergency mode keep it disabled. Existing installations
+alone grant no authority. A disabled Host advertises false, skips saved-scope
+recovery and extension injection, and rejects management, runtime and command
+dispatch. The browser hides the menu and command suggestions by default.
+The shared peer listener and inert historical backup readers remain available.
+Existing secretary data stays on disk. The owner deployment stays off until
+explicitly requested. Dedicated plugin tests require the opt-in environment
+and package and stay outside the Server release gate.
+
+
 Tracking: [Server #59](https://github.com/awangs1986/pi-coffee-server/issues/59).
 
 Owner decision, 2026-10-05: fork `awangs/MISHU` into the independently maintained

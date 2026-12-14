@@ -25,8 +25,14 @@ it('lists the supported engines without a native probe and forwards one readines
   try {
     const catalog = await fetch(base + '/api/engines/directory');
     expect(catalog.status).toBe(200);
-    expect(await catalog.json()).toMatchObject({ engines: expect.arrayContaining([{ id: 'codex', name: 'Codex' }]), chatEngines: ['pi', 'codex', 'antigravity'] });
+    expect(await catalog.json()).toMatchObject({ mishuEnabled:false, engines: expect.arrayContaining([{ id: 'codex', name: 'Codex' }]), chatEngines: ['pi', 'codex', 'antigravity'] });
     expect(probe).not.toHaveBeenCalled();
+    const disabled = await fetch(base + '/api/mishu', {
+      method:'POST', headers:{origin:base,'content-type':'application/json'},
+      body:JSON.stringify({action:'select',id:'task',selected:true}),
+    });
+    expect(disabled.status).toBe(503);
+    expect(await host.mishuRuntime('alice','task')).toEqual({extensions:[],env:{}});
     const pending = fetch(base + '/api/engines/grok');
     await vi.waitFor(() => expect(probe).toHaveBeenCalledWith('grok'));
     const codex = await fetch(base + '/api/engines/codex', { signal: AbortSignal.timeout(2000) });
@@ -172,7 +178,7 @@ it('reports qualified source separately from the selected Host plugin and omits 
   await packageRoot('stock-mishu','pi-coffee-mishu','0.4.0-experience.3');
   const factory = {list:async()=>[],delete:async()=>false,create:async()=>{throw Error('No native thread');}};
   const host = new HostServer({port:0,token:'plugin-fixture',factory,requireUser:true,
-    pluginProvenance: () => readPluginProvenance({releaseDir:root,selectedRoots:[lsp,overridden],mishuEligible:true,resolvePackage:name=>manifests.get(name)}),
+    pluginProvenance: mishuEligible => readPluginProvenance({releaseDir:root,selectedRoots:[lsp,overridden],mishuEligible,resolvePackage:name=>manifests.get(name)}),
   });
   await host.start();
   shutdown.push(() => host.close());
@@ -189,8 +195,7 @@ it('reports qualified source separately from the selected Host plugin and omits 
       artifactVersion:'0.4.8', integrity:expect.stringMatching(/^sha512-/), source:expect.objectContaining({commit:'dcbcc74367a53fd0355e3b2befdf7a0752beee88'})}),
     expect.objectContaining({name:'pi-coffee-harness',state:'override',installedVersion:'0.3.5',effectiveVersion:'9.0.0'}),
     expect.objectContaining({name:'context-handoff',state:'disabled'}),
-    expect.objectContaining({name:'pi-coffee-mishu',state:'conditional',source:{repository:'awangs/pi-coffee-mishu',
-      tag:'candidates/pi-1.6.0-1cc31cbe',commit:'1cc31cbeec1fda4c61bb86ef422f5fb15b359678'}}),
+    expect.objectContaining({name:'pi-coffee-mishu',state:'disabled',installedVersion:'0.4.0-experience.3'}),
   ]));
   expect(JSON.stringify(data)).not.toContain(root);
   expect(JSON.stringify(data)).not.toContain('never-public');

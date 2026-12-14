@@ -27,8 +27,15 @@ it.skipIf(!binary)('restores an approved Pi task from real encrypted storage thr
   const adapter=new PiNativeRecoveryAdapter({scope:'alice',workspaces:alice,sessionDir:nativeDir,agentDir,fence,sourceCustody:async()=>({known:true})});
   const sourceFactory=new RpcPiSessionFactory({cwd:root,sessionDir:nativeDir,agentDir,env:{PI_OFFLINE:'1'},args:['--no-extensions','--no-skills','--no-prompt-templates','--no-themes']});
   host=new HostServer({port:0,token:'restore-native',requireUser:true,factory:sourceFactory,scopeForUser:()=>({factory:sourceFactory,workspaces:alice})});await host.start();
-  const mishu=async(body:unknown)=>{const response=await fetch(`http://127.0.0.1:${host!.address().port}/api/mishu`,{method:'POST',headers:{authorization:'Bearer restore-native','x-pi-coffee-user':'alice','content-type':'application/json'},body:JSON.stringify(body)});expect(response.status).toBe(200);return response.json();};
-  await mishu({id:task.id,action:'select',selected:true});await mishu({id:task.id,action:'memory',operation:'configure',operationId:'enable-note',enabled:true});await mishu({id:task.id,action:'memory',operation:'save',operationId:'note',kind:'preference',text:'historical note stays inert'});
+  // Restore an existing note without installing or activating its original plugin.
+  const notes = join(alice.root,'.coffee','mishu');
+  await mkdir(notes,{recursive:true});
+  const at = new Date().toISOString();
+  const entry = {id:'note',revision:1,kind:'preference',text:'historical note stays inert',
+    source:{kind:'manual',at},updatedAt:at,deleted:false,candidate:false,history:[]};
+  await writeFile(join(notes,'memory.json'),JSON.stringify({version:1,books:{
+    [task.id+':original']:{enabled:true,revision:1,entries:[entry],operations:[]}
+  }}),{mode:0o600});
   await new QueueStore(join(alice.root,'.coffee','input-queues')).write(task.id,[{id:'old-input',revision:1,text:'pending draft never auto replay',imageCount:0,status:'pending',requestId:'old-request-id'}]);
   await host.close();host=undefined;
   const coordinator=new BackupCoordinator({root:join(root,'checkpoints'),adapter});expect(await coordinator.capture('alice',task.id,'pi')).toMatchObject({state:'protected'});
@@ -50,7 +57,7 @@ it.skipIf(!binary)('restores an approved Pi task from real encrypted storage thr
   authorized=false;expect((await call('awangs',{action:'restore-publish',id:request.id,revision:2,digest:plan.data.digest})).status).toBe(403);authorized=true;
   const completed=await call('awangs',{action:'restore-publish',id:request.id,revision:2,digest:plan.data.digest});expect(completed.status).toBe(200);expect(completed.data.state).toBe('completed');expect((await call('awangs',{action:'restore-publish',id:request.id,revision:2,digest:plan.data.digest})).data.state).toBe('completed');
   expect((await alice.list()).conversations.map(t=>t.id).sort()).toEqual(['lost-task','neighbor']);expect((await bob.list()).conversations.map(t=>t.id)).toEqual(['other-account']);expect(await readFile(join(task.cwd,'draft.md'),'utf8')).toBe('keep uncommitted draft');expect(git('branch','--show-current').trim()).toBe('restore-fixture');expect(git('status','--porcelain=v1').split('\n').filter(line=>!line.endsWith('.recovery-history/')).join('\n')).toBe(gitStatus);expect(await readFile(join(task.cwd,'tracked.md'),'utf8')).toBe('uncommitted working change');expect(await readFile(join(task.cwd,'staged.md'),'utf8')).toBe('staged but uncommitted');expect(await readFile(join(task.cwd,'research','notes.md'),'utf8')).toBe('research references survive');expect(await readFile(join(attachment,'image.png'))).toEqual(image);expect(await readFile(join(attachment,'input.txt'),'utf8')).toBe('original attachment');expect(await readFile(join(artifact,'report.md'),'utf8')).toBe('generated report');
-  expect(await mishu({id:task.id,action:'status'})).toMatchObject({selected:false,enabled:false,allowInstructions:false});
+  expect(await host.mishuRuntime('alice',task.id)).toEqual({extensions:[],env:{}});
   const archive=join(task.cwd,'.recovery-history'),checkpoint=(await readdir(archive))[0];expect(await readFile(join(archive,checkpoint,'mishu-notes-only.json'),'utf8')).toContain('historical note stays inert');expect(await readFile(join(archive,checkpoint,'pending-inputs-not-restored.json'),'utf8')).toContain('pending draft never auto replay');expect(await readFile(join(archive,checkpoint,'configuration-reconfigure.json'),'utf8')).not.toContain('SYNTHETIC-DO-NOT-RESTORE');
   socket=new WebSocket(`ws://127.0.0.1:${host.address().port}/host`,{headers:{authorization:'Bearer restore-native','x-pi-coffee-user':'alice','x-pi-coffee-actor':'alice'}});await once(socket,'open');
   const frames:any[]=[];socket.on('message',raw=>frames.push(JSON.parse(raw.toString())));socket.send(JSON.stringify({v:1,type:'open',sessionId:task.id,requireExisting:true,syncProtocol:2}));

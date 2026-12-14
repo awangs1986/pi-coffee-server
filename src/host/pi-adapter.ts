@@ -6,7 +6,6 @@ import {persistNativeHistoryObservation,persistNativeNormalClose,type NativeHist
 import type {WriterAdmissionFence} from './backup.js';
 import type {NativeWriterCustody} from './native-custody.js';
 import type { HostPiRuntime } from './pi-runtime.js';
-import {runPiMemoryExtraction} from './pi-memory-runner.js';
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
@@ -153,6 +152,7 @@ export class RpcPiSessionFactory implements PiSessionFactory {
     const release=this.options.writerFence?.beginWriter(this.options.nativeCustody?'native':'unmanaged-native');try{return await this.extractMemoryAdmitted(_id,input);}finally{release?.();}
   }
   private async extractMemoryAdmitted(_id:string,input:{sessionFile:string;prompt:string;provider:string;model:string;signal:AbortSignal}){
+    const {runPiMemoryExtraction} = await import('./pi-memory-runner.js');
     if(this.options.providerOnly&&input.provider!==this.options.providerOnly||this.options.allowedModels&&!this.options.allowedModels.includes(`${input.provider}/${input.model}`))throw Error('Selected memory model is not allowed');
     // An explicit provider registration is the sole optional extension. The normal
     // Harness, MISHU, MCP, project resources and subagents are never loaded here.

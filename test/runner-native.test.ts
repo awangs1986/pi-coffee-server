@@ -39,7 +39,7 @@ it('keeps real Pi Chat zero-system across turns/resume while Work retains its gu
  await writeFile(join(agent,'settings.json'),JSON.stringify({compaction:{enabled:false},retry:{enabled:false}}));
  const pointer=`Read ${join(root,'runners.json')} only when the current request requires remote execution or testing. Do not run tests on this Linux host.`;
  try{
-  for(const mode of ['work','chat','chat-mishu']){
+  for(const mode of ['work','chat',...(process.env.PI_COFFEE_MISHU==='on'?['chat-mishu']:[])]){
    const base=mode==='work'?0:mode==='chat'?3:6;
    const factory=new RpcPiSessionFactory({cwd:root,agentDir:agent,provider:'fixture',model:'fixture',sessionDir:join(root,mode+'-sessions'),args:['--offline','--no-skills','--no-extensions'],extensions:[...resolveHostPiExtensions({PI_COFFEE_SUBAGENTS:'off',PI_COFFEE_WEB:'off',PI_COFFEE_LSP:'off',PI_COFFEE_HANDOFF:'off'}),...(mode==='chat-mishu'?[resolve('node_modules/pi-coffee-mishu')]:[])],env:{PI_OFFLINE:'1',PI_COFFEE_INITIAL_MODE:mode==='work'?'work':'chat',...(mode==='chat-mishu'?{PI_COFFEE_PEER_TOKEN:'fixture',PI_COFFEE_PEER_URL:'http://127.0.0.1:1/api/agent/peer-conversation',PI_COFFEE_MISHU_URL:`http://127.0.0.1:${(provider.address() as any).port}/api/mishu/runtime`,PI_COFFEE_MISHU_TOKEN:'synthetic'}:{})}});
    const sessionId=randomUUID(),runnerGuidance=async()=>mode==='work'?{revision:'configured',text:pointer}:undefined;const session=new HostSession({id:sessionId,factory,runnerGuidance});await session.start();

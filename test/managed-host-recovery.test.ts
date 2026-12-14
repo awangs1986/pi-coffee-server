@@ -15,7 +15,7 @@ import {BackupRepository} from '../src/host/backup-repository.js';
 import {PiNativeRecoveryAdapter} from '../src/host/pi-recovery.js';
 import {RestoreCoordinator} from '../src/host/restore.js';
 const binary=process.env.PI_COFFEE_TEST_RESTIC;
-it.skipIf(!binary)('authenticated Host restore retires surviving MISHU authority under the exact managed publication cut and releases neighboring writers',async()=>{
+it.skipIf(!binary || process.env.PI_COFFEE_MISHU !== 'on')('authenticated Host restore retires surviving MISHU authority under the exact managed publication cut and releases neighboring writers',async()=>{
  const root=await mkdtemp(join(tmpdir(),'managed-host-restore-')),source=join(root,'source'),authority=join(root,'authority'),restoreRoot=join(authority,'restore'),nativeRoot=join(source,'native'),agent=join(source,'agent'),disk=join(root,'disk');
  for(const path of [source,authority,restoreRoot,nativeRoot,agent,disk])await mkdir(path,{mode:0o700,recursive:true});
  const lock=join(authority,'group.lock'),gate=new ManagedPublicationGate({path:join(authority,'gate.json'),groupId:'managed-native',restoreRoot}),custody=new ManagedNativeCustody(join(authority,'custody'),{sourceParent:root,lock,sources:[{path:source,destination:'/coffee/source'}],runtimeRoots:[dirname(dirname(process.execPath))],environment:{HOME:'/coffee/source',PATH:'/usr/bin:/bin'},cwd:'/coffee/source'}),fence=new ManagedWriterFence({lock,custody,publicationGate:gate});

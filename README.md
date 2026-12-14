@@ -161,6 +161,8 @@ VM 生命周期和权限策略由部署者管理，项目不会自动创建 VM �
 ### 5. 依赖与本机体验
 
 需要 Linux、Git、Bash、OpenSSL、curl、Node.js **≥22.19.0** 和 npm；建议使用验证过的 Node 22.23.2。
+从 1.22 起，默认安装和运行不依赖 MISHU，秘书功能默认关闭。当前仍有 5 个 Pi 包使用内网 Gitea 地址。外部安装者需要先取得与提交匹配的依赖包（含两份 npm 清单和 `vendor/pi-coffee/`），解压到仓库根目录后再运行 `npm ci`。其余依赖仍需访问 npm。
+
 构建需要 devDependencies，不能在构建前使用 `npm ci --omit=dev`。
 安装时需要访问 npm 和 GitHub Release，运行时由相应主机访问 Gitea、GitHub 及模型供应商。
 
@@ -362,6 +364,8 @@ Codex and Claude are optional separate CLI installations. The current Adapter
 accepts Codex 0.154.0, 0.156.1, 0.159.1, 0.163.0 and 0.170.0, and Claude Code 2.1.280. Other versions
 require compatibility validation. The paths are configured explicitly; `npm ci`
 does not install those CLIs or authenticate them.
+
+Starting with 1.22, MISHU is optional and disabled by default. Five Pi packages still use internal Gitea URLs. Outside that network, extract the matching dependency bundle (both npm manifests and `vendor/pi-coffee/`) into the repository root before running `npm ci`. The other packages require npm registry access.
 
 For a new local evaluation, clone this repository and run `npm ci` followed by
 `npm run check`. The latter includes the build. Authenticate Pi using

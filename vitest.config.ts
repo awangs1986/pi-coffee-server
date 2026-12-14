@@ -9,6 +9,7 @@ export default defineConfig({
     // Native fixtures each own subprocesses/workers; bound aggregate VM load.
     maxWorkers: process.env.CI ? 1 : 4,
     include: ["test/**/*.test.ts"],
+    ...(process.env.PI_COFFEE_MISHU === "on" ? {} : {exclude: ["test/**/*mishu*.test.ts"]}),
     environment: "node",
     // Shared-host Git subprocess fixtures can exceed the local five-second
     // budget. Keep the default, while allowing a bounded verification override.

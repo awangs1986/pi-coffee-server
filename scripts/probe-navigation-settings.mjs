@@ -14,7 +14,7 @@ const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://fixture').pathname;
  if(path==='/auth/me')return reply(res,{auth:true,user:'synthetic-chat'});
  if(path==='/api/me')return reply(res,null);
- if(path==='/api/engines')return reply(res,{chatEngines:['pi','codex'],contextResetEngines:['pi','codex'],clearChatContext:true,engines:[{id:'pi',available:true},{id:'codex',available:true,modelCatalog:true}]});
+ if(path==='/api/engines')return reply(res,{mishuEnabled:true,chatEngines:['pi','codex'],contextResetEngines:['pi','codex'],clearChatContext:true,engines:[{id:'pi',available:true},{id:'codex',available:true,modelCatalog:true}]});
  if(path==='/api/workspace'){
   let raw='';for await(const chunk of req)raw+=chunk;const input=raw?JSON.parse(raw):{};
   if(input.action==='conversation'){creates.push(input);const task={...input,cwd:'/synthetic/chats/'+input.id,branch:'',createdAt:new Date().toISOString(),creationState:'ready'};tasks.push(task);return reply(res,task);}

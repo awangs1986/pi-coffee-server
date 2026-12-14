@@ -466,6 +466,7 @@ function renderUncertainPrompts(){
 const pendingRenames=new Map();
 function abandonRenames(){if(pendingRenames.size){pendingRenames.clear();toast("重命名结果尚未确认，请重新打开对话核对",5000);}}
 const queuedRequests = new Set(); // A rejected queued input does not end the active run.
+let mishuEnabled = false;
 let engine="pi", capabilities=null, engineAvailability=[],chatEngines=["pi"],takeoverAvailable=false,forkModes={},clearChatContextAvailable=false,contextResetEngines=["pi"],clearingContextId=null;
 const preparationRecovery=initPreparationRecovery({request:workspaceApi,scope:()=>currentUser??'',toast:message=>toast(message),complete:task=>{void loadWorkspace().then(()=>switchSession(task.id));}});
 const forkControls=initForkControls({durable:()=>Boolean(workspaceState?.capabilities?.taskPreparation),scope:()=>currentUser??'',task:id=>workspaceState?.conversations.find(c=>c.id===id),modes:engine=>forkModes[engine]??[],request:workspaceApi,refresh:()=>loadWorkspace(),changed:()=>{refreshComposer();renderHeader();},selection:()=>taskSelectionEpoch,complete:(id,epoch)=>{send({v:1,type:"list_sessions"});if(epoch===taskSelectionEpoch)switchSession(id);},toast:message=>toast(message)});
@@ -481,6 +482,11 @@ const engineDirectory = createEngineDirectory({
       !engineAvailability.some(old => old.id===row.id && old.available && old.modelCatalog));
     engineAvailability = rows;
     if (metadata !== undefined) {
+      const previouslyEnabled = mishuEnabled;
+      mishuEnabled = metadata?.mishuEnabled === true;
+      $('.mishu-menu-wrap').classList.toggle('hidden', !mishuEnabled);
+      if (mishuEnabled && !previouslyEnabled) void mishuControls?.refresh();
+      if (!mishuEnabled && previouslyEnabled) closeMishuPanels();
       chatEngines = Array.isArray(metadata?.chatEngines) ? metadata.chatEngines.filter(id=>['pi','codex','antigravity'].includes(id)) : ['pi'];
       contextResetEngines = Array.isArray(metadata?.contextResetEngines) ? metadata.contextResetEngines.filter(id=>['pi','codex'].includes(id)) : ['pi'];
       takeoverAvailable = metadata?.takeover === true;
@@ -585,7 +591,8 @@ function closeBrandMenu() {
 function toggleBrandMenu() {
   const open = ui.brandMenu?.classList.contains('hidden');
   if (!open) { closeBrandMenu(); return; }
-  void mishuControls.refresh();void completionSpeech?.refresh();
+  if (mishuEnabled) void mishuControls.refresh();
+  void completionSpeech?.refresh();
   void loadReleaseStatus();
   ui.brandMenu.classList.remove('hidden');
   ui.brandBtn?.setAttribute('aria-expanded', 'true');
@@ -2290,7 +2297,7 @@ function handleFrame(frame, ws) {
       if(selectedPreparation()?.id===activeId)preparingCreation=null;
       activeRecoveryGeneration=frame.recoveryGeneration||null;
       if(activeRecoveryGeneration){restoreQueuedPrompt();abandonPromptDelivery('任务已恢复；旧请求只保留为草稿，请核查历史后重新明确发送');}
-      void mishuControls?.refresh().then(refreshComposer);
+      if (mishuEnabled) void mishuControls?.refresh().then(refreshComposer);
       restoreModelPreview();
       if(modelPreview&&modelPreview.engine!==engine){conversationModels.delete(activeId);modelPreview=null;}
       if(syncedView.active!==activeId){resetThread();selectConversationView(activeId);}
@@ -3131,7 +3138,7 @@ function slashItems() {
   const value = ui.prompt.value;
   if (!value.startsWith('/') || /\s/.test(value)) return [];
   const query = value.slice(1).toLowerCase();
-  const mishuItems=currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
+  const mishuItems=mishuEnabled && currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
   return [RESTART_COMMAND,SSHME_COMMAND,...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
@@ -3675,6 +3682,10 @@ $('#composer').addEventListener('submit', (event) => {
 const restartControls=createRestartController({notify:toast,accepted:text=>{if(ui.prompt.value===text){ui.prompt.value='';ui.slash.classList.add('hidden');autoGrow();refreshComposer();}}});
 void restartControls.restore();
 function submitPrompt(text, images) {
+  if (!mishuEnabled && /^\/mishu(?:-|\s|$)/i.test(text.trim())) {
+    toast('当前 Host 已停用 MISHU');
+    return false;
+  }
   if(text.trim()==='/mishu-evidence'){closeBrandMenu();void mishuEvidence?.open();ui.prompt.value='';autoGrow();return true;}
   if(text.trim()==='/mishu-usage'){closeBrandMenu();void mishuUsage?.open();ui.prompt.value='';autoGrow();return true;}
   if(mishuMemory?.handle(text)||mishuCommands?.handle(text)){ui.prompt.value='';autoGrow();return true;}
