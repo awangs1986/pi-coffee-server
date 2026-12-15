@@ -2,6 +2,9 @@ import {it,expect,afterEach} from 'vitest';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {generateKeyPairSync} from 'node:crypto';
+import {once} from 'node:events';
+import {WebSocket} from 'ws';
 import {HostServer} from '../src/host/server.js';
 import {WebServer} from '../src/web/server.js';
 import {DesktopBridge} from '../packages/desktop-runner/bridge.js';
@@ -20,7 +23,7 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  await web.start();cleanup.push(()=>web.close());
  const url='http://127.0.0.1:'+web.address().port;
  const release=await (await fetch(url+'/api/release')).json();
- expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.1.0',effectiveVersion:'0.1.0'});
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.1.1',effectiveVersion:'0.1.1'});
  expect(JSON.stringify(release.hostPlugins)).not.toContain(root);
  const call=(action:string,origin=url)=>fetch(url+'/api/desktop',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action})});
  expect((await call('pair','http://other.invalid')).status).toBe(403);
@@ -29,6 +32,13 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  const ticket=await response.json();
  expect(ticket.code).toMatch(/^[A-Za-z0-9_-]{16,}$/);
  expect(ticket.fingerprint).toMatch(/^[0-9A-F:]+$/);
+ // A preview client without independent edit-field filtering cannot enroll.
+ const preview=new WebSocket('wss://127.0.0.1:'+ticket.port+'/pair',{rejectUnauthorized:false});
+ await once(preview,'open');
+ const closed=once(preview,'close');
+ const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ preview.send(JSON.stringify({v:1,code:ticket.code,name:'preview',publicKey:publicKey.export({type:'spki',format:'pem'})}));
+ expect((await closed)[0]).toBe(1008);
  expect(JSON.stringify(await (await call('list')).json())).not.toContain(ticket.code);
  expect((await call('connect')).ok).toBe(false);
 });
@@ -39,7 +49,7 @@ it('ships in the ordinary Host with the desktop listener disabled',async()=>{
  await web.start();cleanup.push(()=>web.close());
  const url='http://127.0.0.1:'+web.address().port;
  const release=await (await fetch(url+'/api/release')).json();
- expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.1.0'});
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.1.1'});
  const result=await fetch(url+'/api/desktop',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:'{"action":"pair"}'});
  expect(await result.json()).toEqual({enabled:false,devices:[]});
 });

@@ -67,7 +67,7 @@ export class DesktopBridge {
           if(binary||!Buffer.isBuffer(raw)||raw.length>4096)return ws.terminate();
           try{
             const hello=JSON.parse(raw.toString());
-            if(hello.v!==1)throw Error();
+            if(hello.v!==2)throw Error();
             if(device)this.attach(device,ws,hello);
             else void this.enroll(ws,hello).catch(()=>ws.close(1008,'Pairing refused'));
           }catch{ws.close(1008,'Invalid hello');}

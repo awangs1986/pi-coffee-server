@@ -1,4 +1,6 @@
-# Desktop Runner 0.1.0 (built in)
+# Desktop Runner 0.1.1 (built in)
+
+Protocol v2 requires Windows companion 0.1.1. Discard the unmerged 0.1.0 preview, install into a fresh folder and pair again.
 
 The Host includes this bridge; no Pi extension, MISHU, reverse proxy or second
 model login is required. The TLS listener is **off** until explicitly configured.
