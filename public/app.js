@@ -45,6 +45,7 @@ import {ConversationPreviewStore,createConversationPreview} from './conversation
 import {renderConversationPreview,conversationPreviewNode} from './conversation-preview-view.js';
 import {initTakeoverControls} from "./takeover-controls.js";
 import {initQueueControls} from './queue-controls.js';
+import {initDesktop,DESKTOP_COMMAND} from './desktop.js';
 import {initRunners} from "./runners.js";
 import {initSshme,parseSshme,SSHME_COMMAND} from './sshme.js';
 import {createRestartController,isRestart,RESTART_COMMAND} from './restart.js';
@@ -68,7 +69,7 @@ import { compactionNotice, isContextError } from './context-status.js';
 
 
 let taskSelectionEpoch=0;
-let sshmeDraftId=null;
+let sshmeDraftId=null,desktopPanel;
 let creationRequest = (()=>{try{return JSON.parse(sessionStorage.getItem('coffee.pending-creation'));}catch{return null;}})();
 let preparingCreation=null;
 function saveCreation(){if(creationRequest)sessionStorage.setItem('coffee.pending-creation',JSON.stringify(creationRequest));else sessionStorage.removeItem('coffee.pending-creation');}
@@ -1593,6 +1594,7 @@ async function deleteSession(session) {
 }
 
 function renderHeader() {
+  desktopPanel?.sync();
   const session = sessions.find((s) => s.id === activeId);
   const title = activeId ? sessionTitle(session) : '新对话';
   ui.title.textContent = title;
@@ -3140,7 +3142,7 @@ function slashItems() {
   const query = value.slice(1).toLowerCase();
   const mishuItems=mishuEnabled && currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
-  return [RESTART_COMMAND,SSHME_COMMAND,...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
+  return [RESTART_COMMAND,SSHME_COMMAND,...((opened?engine:draftModelEngine())==='codex'?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
 function renderSlash() {
   const items = slashItems();
@@ -3172,8 +3174,14 @@ function renderSlash() {
     ui.slash.appendChild(row);
   });
 }
+function openDesktopCommand(){
+  ui.prompt.value='';
+  ui.prompt.dispatchEvent(new Event('input'));
+  void desktopPanel.open();
+}
 function applySlash(command) {
   pendingSkillSend=null;
+  if(command===DESKTOP_COMMAND){openDesktopCommand();return;}
   ui.prompt.value = (command.invocation||'/' + command.name) + ' ';
   ui.slash.classList.add('hidden');
   ui.prompt.focus();
@@ -3639,6 +3647,10 @@ $('#composer').addEventListener('submit', (event) => {
   if(!opened && draftModelEngine() && !models){toast('正在加载模型和思考强度，请稍后发送');return;}
   const entered = ui.prompt.value.trim();
   pendingSkillSend=null;
+  if(/^\/desktop(?:\s|$)/i.test(entered)){
+    if(entered.toLowerCase()!=='/desktop'){toast('请单独输入 /desktop 连接设备，连接后再发送任务');return;}
+    openDesktopCommand();return;
+  }
   if(handleCodexSlash(entered))return;
   const text = codexSkillPrompt(entered);
   if(text===null)return;
@@ -3780,6 +3792,12 @@ const githubAccountManager=initGitHubAccounts({onOpen:()=>{closeBrandMenu();clos
   return workspaceState?.capabilities?.taskGitHubAccounts&&task?.workspaceKind==='project'&&!task.archived&&project&&projectForge(project)==='gitea'?{id:task.id,name:sessionTitle(sessions.find(s=>s.id===task.id)||{id:task.id}),githubAccountId:task.githubAccountId}:null;
 },bindTask:async(id,accountId)=>{if(activeId!==id)throw Error('当前对话已切换，请刷新后再操作');await workspaceApi({action:'github_task_bind',id,accountId});await loadWorkspace();},bind:async(projectId,accountId)=>{await workspaceApi({action:'github_bind',projectId,accountId});await loadWorkspace();}});
 initRunners({onOpen:()=>{closeBrandMenu();closeSidebarOnMobile();}});
+desktopPanel=initDesktop({
+  context:()=>({id:activeId,user:currentUser,engine:currentTask()?.engine??engine,
+    idle:opened&&connected&&!streaming&&!compacting&&!pendingOpenId&&!takeoverBusy()}),
+  onOpen:()=>{closeBrandMenu();closeAgentMenu();closeSidebarOnMobile();ui.slash.classList.add('hidden');},
+  notify:toast
+});
 const sshmePanel=initSshme({
   onOpen:()=>{closeBrandMenu();closeAgentMenu();closeSidebarOnMobile();ui.slash.classList.add('hidden');},
   isCurrent:context=>context.activeId===activeId&&context.user===currentUser&&context.epoch===taskSelectionEpoch&&context.text===ui.prompt.value.trim()&&connected&&!streaming&&!compacting&&!pendingOpenId&&!modelPending&&!contextPending,

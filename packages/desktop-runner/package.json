@@ -1,0 +1,8 @@
+{
+  "name": "@pi-coffee/desktop-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Built-in opt-in desktop bridge for native Codex",
+  "exports": { ".": "./bridge.js" }
+}

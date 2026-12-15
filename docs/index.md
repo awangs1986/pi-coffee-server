@@ -203,6 +203,8 @@ Issues carry scope, status and acceptance evidence; checked-in code and tests ca
 
 - Session environment and consent guidance: [contract](spec/session-environment.md), [Server #16](https://github.com/awangs1986/pi-coffee-server/issues/16).
 
+- Server 1.33: [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built in, explicit activation and per-window grants required.
+
 - SSHME assistance on the Web user’s computer: [contract](spec/sshme.md), [Server #17](https://github.com/awangs1986/pi-coffee-server/issues/17).
 
 - Editable pending instructions: [contract](spec/input-queue.md), [Server #18](https://github.com/awangs1986/pi-coffee-server/issues/18).

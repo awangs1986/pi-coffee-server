@@ -295,7 +295,7 @@ export class WebServer {
       }catch{json(response,503,{error:'Release status unavailable'});}return;
     }
     const engineRead = path === '/api/engines' || /^\/api\/engines\/(?:directory|(?:pi|codex|claude|cursor|grok|antigravity)(?:\/retry)?)$/.test(path);
-    if(path === "/api/backup" || path === "/api/completion-speech" || path === "/api/mishu" || path === "/api/workspace" || engineRead || path === "/api/runtime" || path === "/api/skills" || path === "/api/runners" || path === "/api/sshme") {
+    if(path === "/api/backup" || path === "/api/completion-speech" || path === "/api/mishu" || path === "/api/workspace" || engineRead || path === "/api/runtime" || path === "/api/skills" || path === "/api/desktop" || path === "/api/runners" || path === "/api/sshme") {
       const session=await this.identity?.authorize(request);
       if(this.identity && !session) {json(response,401,{error:"Login required"});return;}
       try {
@@ -306,7 +306,7 @@ export class WebServer {
         const result=await this.hostApi(route,path,request.method!,request.method==="POST" ? await readJson(request) : undefined,path==='/api/backup'?session?.login??this.auth?.principalOf(request)?.user:undefined);
         if(result.status===401){await result.body?.cancel();json(response,502,{error:'Host route authorization unavailable'});return;}
         const body=await result.json();
-        if(path==='/api/backup' || engineRead)response.setHeader('cache-control','no-store');
+        if(path==='/api/backup'||path==='/api/desktop'||engineRead)response.setHeader('cache-control','no-store');
         if(result.ok)this.recordTransferGrant(body, session ? `identity:${session.id}` : this.auth ? `auth:${this.auth.principalOf(request)!.user}` : "local");
         json(response,result.status,body);
       } catch {json(response,502,{error:"VM unavailable or invalid request"});}

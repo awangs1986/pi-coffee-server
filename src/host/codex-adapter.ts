@@ -88,6 +88,7 @@ export const CODEX_QUESTION_INSTRUCTION = 'In this Web client, ask choices with 
   args?: string[];
   env?: Record<string, string>;
   envForSession?:()=>Promise<Record<string,string>>;
+  desktopContext?:()=>Promise<{url:string;token:string;access:string}|undefined>;
   mishuContext?:()=>Promise<MishuSourceContext|undefined>;
   /** Where PI Coffee session ids that predate their Codex thread are remembered (keep it beside the session store, not in the agent's cwd). */
   mappingFile?: string;
@@ -194,6 +195,17 @@ export class CodexSessionFactory implements PiSessionFactory {
       ...nativeEnvironment({...this.options.env,...await this.options.envForSession?.()}),
       ...(this.options.codexHome === undefined ? {} : { CODEX_HOME: this.options.codexHome }),
     };
+    const desktop=this.options.preparation?undefined:await this.options.desktopContext?.();
+    delete env.COFFEE_DESKTOP_URL;
+    delete env.COFFEE_DESKTOP_TOKEN;
+    delete env.COFFEE_DESKTOP_ACCESS;
+    if(desktop){
+      const entry=fileURLToPath(new URL('../../packages/desktop-runner/mcp.js',import.meta.url));
+      Object.assign(env,{COFFEE_DESKTOP_URL:desktop.url,COFFEE_DESKTOP_TOKEN:desktop.token,COFFEE_DESKTOP_ACCESS:desktop.access});
+      args.push('-c','mcp_servers.coffee_desktop.command='+JSON.stringify(process.execPath),
+        '-c','mcp_servers.coffee_desktop.args='+JSON.stringify([entry]),
+        '-c','mcp_servers.coffee_desktop.env_vars=["COFFEE_DESKTOP_URL","COFFEE_DESKTOP_TOKEN","COFFEE_DESKTOP_ACCESS"]');
+    }
     if (!this.options.preparation && env.PI_COFFEE_PEER_URL && env.PI_COFFEE_PEER_TOKEN) {
       const bridge = fileURLToPath(new URL('./peer-tool.js',import.meta.url));
       args.push('-c','mcp_servers.coffee_peer.command='+JSON.stringify(process.execPath),

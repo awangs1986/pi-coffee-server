@@ -34,6 +34,7 @@
               <button id="speech-browser" class="brand-menu-item" type="button" hidden>在此浏览器播报</button>
               <button id="github-accounts-btn" class="brand-menu-item" type="button" role="menuitem">代码托管账号</button>
               <button id="backup-btn" class="brand-menu-item" type="button" role="menuitem">任务备份</button>
+              <button id="desktop-btn" class="brand-menu-item" type="button" role="menuitem">桌面设备</button>
               <button id="runners-btn" class="brand-menu-item" type="button" role="menuitem">配置测试服务器</button>
               <button class="brand-menu-item" id="create-sidebar-group" type="button" role="menuitem">新建分组</button>
               <button class="brand-menu-item" id="manage-sidebar-groups" type="button" role="menuitem">管理分组</button>
@@ -93,6 +94,7 @@
           <button class="topbar-title" id="title" type="button" title="点击重命名">新对话</button>
           <div class="ext-status" id="ext-status"></div>
           <div class="topbar-state" id="topbar-state"></div>
+          <button id="desktop-live" hidden class="btn small" type="button" title="停止桌面共享"></button>
           <div class="stats-wrap" id="stats-wrap">
             <button class="chip-btn hidden" id="stats" type="button" aria-haspopup="dialog" aria-expanded="false" title="上下文用量"></button>
 
@@ -461,6 +463,23 @@
     <dialog id="queue-edit-dialog" class="runners-dialog" aria-labelledby="queue-edit-title">
       <div class="runner-heading"><h2 id="queue-edit-title">编辑排队指令</h2><button id="queue-edit-close" type="button" class="icon-btn" aria-label="关闭编辑">✕</button></div>
       <form id="queue-edit-form"><textarea id="queue-edit-text" aria-label="排队指令" rows="6" maxlength="1048576" required></textarea><p id="queue-edit-status" class="runner-help" role="status"></p><div class="runner-form-foot"><span></span><button class="btn small primary" type="submit">保存修改</button></div></form>
+    </dialog>
+    <dialog id="desktop-dialog" class="runners-dialog" aria-labelledby="desktop-title">
+      <div class="runner-heading"><h2 id="desktop-title">桌面设备</h2><button id="desktop-close" class="icon-btn" type="button" aria-label="关闭桌面设备">✕</button></div>
+      <p class="runner-help">在目标电脑打开 Coffee Desktop，选择要分享的窗口。每次只连接当前 Codex 对话。</p>
+      <div class="runner-form-foot">
+        <button id="desktop-pair" class="btn small" type="button">生成配对码</button>
+        <button id="desktop-refresh" class="btn small" type="button">刷新设备</button>
+      </div>
+      <pre id="desktop-code" hidden></pre>
+      <label>已配对设备<select id="desktop-devices"></select></label>
+      <label>本次权限<select id="desktop-access"><option value="view">仅查看</option><option value="control">允许操作</option></select></label>
+      <p id="desktop-status" role="status" class="runner-help"></p>
+      <div class="runner-form-foot">
+        <button id="desktop-forget" type="button" class="btn small">解除配对</button>
+        <button id="desktop-stop" type="button" class="btn small" hidden>停止连接</button>
+        <button id="desktop-connect" type="button" class="btn small primary">连接当前对话</button>
+      </div>
     </dialog>
     <dialog id="sshme-dialog" class="runners-dialog" aria-labelledby="sshme-title">
       <div class="runner-heading"><h2 id="sshme-title">连接我的电脑</h2><button id="sshme-close" type="button" class="icon-btn" aria-label="取消 SSH 协助">✕</button></div>

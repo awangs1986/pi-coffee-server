@@ -84,6 +84,7 @@ export interface UserScope {
 export type BackupScheduleAccess=Pick<BackupJobRunner,'status'|'configure'>;
 export type BackupRepositoryAccess=Pick<BackupRepository,'status'|'configure'|'exportRecoveryPackage'|'verifyRecoveryPackage'|'rotateRecoveryKey'|'backup'|'recoverInterruptedOperation'|'previewRetention'|'executeRetention'|'retentionPlans'|'recoveryPins'>&Partial<Pick<BackupRepository,'recoveryPoints'>>;
 export interface HostServerOptions {
+  desktop?: import('../../packages/desktop-runner/bridge.js').DesktopBridge;
   collaborationScopes?: string;
   preparationBudgets?:PreparationBudgets;
   /** Trusted source coordinator; omitted until native writer custody is verified. */
@@ -174,6 +175,7 @@ interface UserSlot {
   workdir?: string;
   factory: PiSessionFactory;
   registry: HostSessionRegistry;
+  desktop?: HostServerOptions['desktop'];
   index?: ConversationIndex;
   broadcastTimer?: ReturnType<typeof setTimeout>;
   workspaces?: Workspaces;
@@ -690,6 +692,39 @@ export class HostServer {
       try {json(res,200,await slot.githubAccounts.handle(await readJson(req)));}
       catch {json(res,409,{error:'GitHub authorization failed; check the account or reconnect it'});}return;
     }
+    if(req.url==='/api/desktop'){
+      res.setHeader('cache-control','no-store');
+      if(req.method!=='POST'){json(res,405,{error:'Use POST'});return;}
+      const desktop=this.options.desktop;
+      if(!desktop){json(res,200,{enabled:false,devices:[]});return;}
+      try{
+        const input=await readJson(req),id=input.conversationId;
+        const scope=slot.user??'';
+        if(input.action!=='connect'){json(res,200,await desktop.handle(scope,input));return;}
+        if(typeof id!=='string'||!slot.workspaces||slot.lifecycleLocks.has(id))throw Error('请选择空闲的 Codex 对话');
+        const release=holdTaskLifecycle(slot.lifecycleLocks,[id]);
+        try{
+          const task=await slot.workspaces.lookup(id);
+          if(!relayReady(task)||task.engine!=='codex'||task.runState==='running'||await slot.registry.preparationConflict(id))throw Error('请选择可用的 Codex 对话');
+          const live=slot.registry.get(id);
+          if(live)await requireTaskIdle(live,{native:true});
+          const generation=relayGeneration(task);
+          const current=async()=>{
+            const now=await slot.workspaces!.lookup(id);
+            return relayReady(now)&&now.engine==='codex'&&relayGeneration(now)===generation;
+          };
+          const result=await desktop.handle(scope,input,current);
+          try{
+            // Only recycle this idle task: MCP launch settings belong to its native process.
+            await slot.registry.stopIdle(id);
+            await slot.factory.resetTaskRuntime?.(id);
+            for(const socket of this.sockets)if(socket.user===slot.user&&socket.sessionId===id)socket.close();
+          }catch(e){desktop.stop(scope,id);throw e;}
+          json(res,200,result);
+        }finally{release();}
+      }catch(e){json(res,409,{error:e instanceof Error&&/^[\u4e00-\u9fff]/.test(e.message)?e.message:'桌面操作未完成，请确认设备在线且对话空闲'});}
+      return;
+    }
     if(req.url === "/api/runners" || req.url === "/api/sshme") {
       const manager=req.url === "/api/sshme" ? slot.sshme : slot.runners;
       if(!manager){json(res,404,{error:"Runner management is unavailable on this Host"});return;}
@@ -1002,7 +1037,7 @@ export class HostServer {
         if (state==='delivering' && mode==='prompt') await answerDeliveries?.begin(id,requestId).catch(()=>undefined);}, ...(scope.workspaces ? {runStatuses:()=>scope.workspaces!.runStatuses(),onHistory:async(id,history)=>{await scope.workspaces!.exportHistory(id,history);index?.scheduleAudit(id,true);},onRun:async(id,state,requestId)=>{await this.trackBackground(scope.workspaces!.markRun(id,state,requestId));}} : {}) });
       mishu?.attach(registry);mishu?.attachIndex(index);mishu?.attachHistoryReader(scope.factory.readHistory?.bind(scope.factory));mishu?.attachMemoryExtractor(scope.factory.extractMemory?.bind(scope.factory));
       mishu?.onWatch(frame=>{if(this.closing)return;for(const socket of this.sockets)if(socket.user===user)socket.send({v:1,type:'mishu_watch',...(frame.type==='panel'?{panel:{counts:frame.panel.counts,items:frame.panel.items.slice(0,50).map(i=>({key:i.key,kind:i.kind,conv:i.conv,text:i.text,link:i.link,priority:i.priority}))}}:{notice:{text:frame.notice.text,link:frame.notice.link,conv:frame.notice.conv,kind:frame.notice.rule}})});});
-      const slot: UserSlot = { user, speech, backupAdministrator:this.options.backup?.administrator??'awangs',restore:this.options.backup?.restore,schedule:this.options.backup?.schedule,backup:this.options.backup?.coordinator,repository:this.options.backup?.repository,repositoryActivationUnavailable:this.options.backup?.activationUnavailable, mishu, githubAccounts:scope.githubAccounts, index, factory: scope.factory, registry, workspaces:scope.workspaces, runners:scope.runners, sshme:scope.sshme, skills:scope.skills ? new SkillManager(scope.skills,scope.workspaces) : undefined, lifecycleLocks, workspaceReads:new Map(),artifactHolds:new Map(),answerDeliveries, ...(scope.workdir === undefined ? {} : { workdir: scope.workdir }) };
+      const slot: UserSlot = { user, desktop:this.options.desktop, speech, backupAdministrator:this.options.backup?.administrator??'awangs',restore:this.options.backup?.restore,schedule:this.options.backup?.schedule,backup:this.options.backup?.coordinator,repository:this.options.backup?.repository,repositoryActivationUnavailable:this.options.backup?.activationUnavailable, mishu, githubAccounts:scope.githubAccounts, index, factory: scope.factory, registry, workspaces:scope.workspaces, runners:scope.runners, sshme:scope.sshme, skills:scope.skills ? new SkillManager(scope.skills,scope.workspaces) : undefined, lifecycleLocks, workspaceReads:new Map(),artifactHolds:new Map(),answerDeliveries, ...(scope.workdir === undefined ? {} : { workdir: scope.workdir }) };
       if(scope.workspaces){
         if(sharedPreparation){sharedPreparation.registries.add(registry);sharedPreparation.slots.add(slot);slot.preparation=sharedPreparation.preparation;}
         else{
@@ -1024,6 +1059,10 @@ export class HostServer {
     this.slots.set(key, created);
     created.catch(() => this.slots.delete(key));
     return created;
+  }
+
+  desktopContext(scope:string|undefined,id:string){
+    return this.options.desktop?.context(scope??'',id);
   }
 
   peerEnvironment(scope:string|undefined, task:Conversation):Record<string,string> {
@@ -1209,6 +1248,7 @@ export class HostServer {
         this.mishuHttp.listen(0,'127.0.0.1',()=>{this.mishuHttp.off('error',failed);resolve();});
       });
     }catch(error){await new Promise<void>(resolve=>this.http.close(()=>resolve()));throw error;}
+    await this.options.desktop?.start().catch(()=>console.warn('[pi-coffee] Desktop Runner unavailable; inspect binding, storage and OpenSSL.'));
     this.started = true;
     if(this.mishuEnabled&&this.options.savedMishuScopes)this.savedScopeRecovery=this.recoverSavedMishuScopes();
   }
@@ -1262,6 +1302,7 @@ export class HostServer {
 
   private async finishClose(): Promise<void> {
     this.closing = true;
+    await this.options.desktop?.close();
     const httpClosed = Promise.all([this.http,this.mishuHttp].map(server=>new Promise<void>((resolve,reject)=>{server.close(error=>error?reject(error):resolve());})));
     for (const socket of this.sockets) socket.close();
     this.sockets.clear();
@@ -1894,6 +1935,7 @@ class HostSocket implements SessionSink {
 
   private async abort(frame: Extract<ClientFrame, { type: "abort" }>): Promise<void> {
     if (!this.session || !this.opened) throw new Error("Connection must be opened first");
+    (await this.slot).desktop?.stop(this.user??'',this.session.id);
     await this.session.abort();
     this.send({ v: 1, type: "ack", operation: "abort", ...(frame.requestId === undefined ? {} : { requestId: frame.requestId }) });
   }
