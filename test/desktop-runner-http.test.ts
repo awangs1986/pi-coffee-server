@@ -33,7 +33,7 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  expect((await call('connect')).ok).toBe(false);
 });
 it('ships in the ordinary Host with the desktop listener disabled',async()=>{
- const host=new HostServer({port:0,token:'disabled',factory});
+ const host=new HostServer({port:0,token:'disabled',factory,pluginProvenance:async()=>[]});
  await host.start();cleanup.push(()=>host.close());
  const web=new WebServer({port:0,hostUrl:'ws://127.0.0.1:'+host.address().port+'/host',hostToken:'disabled',allowUnauthenticated:true,defaultUser:'alice'});
  await web.start();cleanup.push(()=>web.close());

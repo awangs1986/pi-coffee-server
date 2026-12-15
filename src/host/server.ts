@@ -655,8 +655,10 @@ export class HostServer {
         this.options.pluginProvenance?.(Boolean(slot.mishu) && this.options.runtimeStatus?.().mode!=='emergency').catch(()=>undefined),
         actor === backupOwner && monitorDirectory ? readDiskBackupStatus(monitorDirectory) : undefined,
       ]);
-      const builtIn=desktopRelease(this.options.desktop?.enabled===true);
-      json(res,200,{hostBackendCommit:release.commit,hostVersion:release.version,hostPlugins:publicPluginReleases([builtIn,...plugins??[]]),diskBackup});
+      // Minimal/legacy Hosts without an inventory keep the original response.
+      const inventory=this.options.desktop||this.options.pluginProvenance
+        ? [desktopRelease(this.options.desktop?.enabled===true),...(plugins??[])] : undefined;
+      json(res,200,{hostBackendCommit:release.commit,hostVersion:release.version,hostPlugins:publicPluginReleases(inventory),diskBackup});
       return;
     }
     if(req.url === '/api/runtime' && req.method === 'GET') {

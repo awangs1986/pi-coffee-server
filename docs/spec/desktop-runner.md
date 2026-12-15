@@ -11,6 +11,8 @@
 - [MCP 接口](../../packages/desktop-runner/mcp.ts) 的查看模式提供 `inspect({query?,offset?,image?,ocr?})`。每页最多 60 个控件，超出传输预算时通过 `nextOffset` 续读。原生 UIA 用于标准控件，PrintWindow 只采选定窗口。可选 v4 WGC 支持按需读取单窗口截图或文字，OCR 文本上限 3 KiB，不能用于生成点击坐标。控件可用时优先用控件，截图和 OCR 互斥。截图最大 256 KiB，走同端口单独的 HTTPS 请求。模型和原生历史可能包含屏幕内容，Coffee 的实时工具流和重载历史只投影操作类型、状态与计数。
 - 操作模式另有 `run({base,steps,deadlineMs?,evidence?})`。首次调用先 inspect，之后可沿用返回的 `nextView`。每批至多 12 步，默认 8 秒，最长 15 秒。控件用 `ref` 或唯一的 `find:{role,name}` 指定。set、select、expand、scroll 均检查原控件上的实际变化。invoke 和基于新鲜帧的首步 click 后，继续输入前必须 wait 或 check 一个之前不成立的条件。单纯送达标记为 delivered，效果不确定时停止并要求重读。回执仅保存摘要与进度，24 小时后在下一轮清理时回收，最多 4096 项。断开或丢回包不重试输入。
 - Web 停止时 Host 先撤权，等待设备确认，2 秒未确认即断开该设备连接。已送达应用的动作无法撤回。设备上的 Ctrl+Alt+F9 或关闭选择器可直接停止共享。
+- Windows 助手优先用 UI Automation。对于只报告为 Pane 的旧 WinForms 子控件，助手会复核所属窗口与进程，再用 [Microsoft Active Accessibility](https://learn.microsoft.com/en-us/windows/win32/winauto/edit-control) 读取角色和状态。原生编辑框需要同时通过样式与受保护状态检查。仍然只应分享允许交给模型查看的窗口，图片、OCR 和应用自绘区域无法保证自动遮盖敏感内容。
+- 旧版 Host 未提供任何插件目录且未配置桌面功能时，沿用原有的版本接口字段。标准 Server 会返回内置插件版本和监听状态。
 - 单窗口示例 `{"base":"<view>","steps":[{"op":"set","ref":"<checkbox>","value":true},{"op":"invoke","ref":"<button>"},{"op":"wait","find":{"role":"text","name":"Applied"},"timeoutMs":2000}]}`。音频验收、游戏专用接口和跨窗口自动续跑仍待验证。
 
 **下文为原始设计与演进目标，不是已交付能力或实测结果。** 例如更长批次、自动 OCR 降级、持久状态查询、macOS 和性能门槛仍需分别验证。
