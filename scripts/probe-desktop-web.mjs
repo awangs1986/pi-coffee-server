@@ -69,7 +69,9 @@ try{
  for(let i=0;i<60&&starts<2;i++)await delay(100);
  assert.ok(starts>=2&&stops>=1,'Idle binding must be reopened for MCP');
  assert.equal(access,'control');
- assert.ok(host.desktopContext('alice',id));
+ assert.match(await page.locator('#desktop-live').textContent(),/正在准备/);
+ host.desktopContext('alice',id).reportToolsReady(true);
+ await page.locator('#desktop-live').filter({hasText:'桌面操作'}).waitFor();
  assert.equal(host.desktopContext('bob',id),undefined);
  await page.locator('#desktop-live').click();
  for(let i=0;i<50&&access;i++)await delay(50);

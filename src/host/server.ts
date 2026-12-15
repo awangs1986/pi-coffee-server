@@ -3,6 +3,7 @@ import {parsePeerInput, PEER_PATH, RELAY_REQUEST_PREFIX} from '../shared/convers
 import {PeerAccess} from './peer-access.js';
 import { ConversationRelayStore, RelayError, relayContext, relayDenied, relayGeneration, relayReady } from './conversation-relay.js';
 import { publicPluginReleases, type PluginRelease } from '../shared/plugin-release.js';
+import { desktopRelease } from '../../packages/desktop-runner/release.js';
 import { AnswerDeliveries, DELIVERY_MESSAGE_KEY } from './answer-deliveries.js';
 import {blocksTaskInteraction,holdTaskLifecycle,requireTaskIdle} from './task-lifecycle.js';
 import {TaskPreparation,type PreparationBudgets} from './task-preparation.js';
@@ -654,7 +655,8 @@ export class HostServer {
         this.options.pluginProvenance?.(Boolean(slot.mishu) && this.options.runtimeStatus?.().mode!=='emergency').catch(()=>undefined),
         actor === backupOwner && monitorDirectory ? readDiskBackupStatus(monitorDirectory) : undefined,
       ]);
-      json(res,200,{hostBackendCommit:release.commit,hostVersion:release.version,hostPlugins:publicPluginReleases(plugins),diskBackup});
+      const builtIn=desktopRelease(this.options.desktop?.enabled===true);
+      json(res,200,{hostBackendCommit:release.commit,hostVersion:release.version,hostPlugins:publicPluginReleases([builtIn,...plugins??[]]),diskBackup});
       return;
     }
     if(req.url === '/api/runtime' && req.method === 'GET') {

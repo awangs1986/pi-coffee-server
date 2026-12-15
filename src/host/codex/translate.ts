@@ -47,6 +47,12 @@ export function toolCallOf(item: Obj): { name: string; args: Obj } | undefined {
       return { name: "edit", args: { path: paths.join(", ") } };
     }
     case "mcpToolCall":
+      if (item.server === 'coffee_desktop') {
+        const {steps,image} = asObj(item.arguments);
+        return item.tool === 'run'
+          ? {name:'coffee_desktop.run',args:{steps:Array.isArray(steps)?steps.length:0}}
+          : {name:'coffee_desktop.inspect',args:{image:image===true}};
+      }
       return { name: `${String(item.server ?? "mcp")}.${String(item.tool ?? "tool")}`, args: asObj(item.arguments) };
     case "dynamicToolCall":
       return { name: String(item.tool ?? "tool"), args: asObj(item.arguments) };
@@ -85,6 +91,21 @@ export function toolResultOf(item: Obj): { result: Json; isError: boolean } {
       };
     }
     case "mcpToolCall": {
+      // Native Codex gets the full tool result. Project only the outcome into
+      // live events and Coffee history, never the window, inputs or base64.
+      if(item.server==='coffee_desktop'){
+        const result=asObj(item.result);
+        const block=Array.isArray(result.content)?asObj(result.content[0]):{};
+        let report:Obj={};
+        if(block.type==='text'&&typeof block.text==='string'&&block.text.length<=16384){
+          try{report=asObj(JSON.parse(block.text));}catch{ /* no raw fallback */ }
+        }
+        const allowed=['observed','verified','delivered','effect_unknown','refused','stopped','needs_decision'];
+        const status=typeof report.status==='string'&&allowed.includes(report.status)?report.status:'unavailable';
+        const steps=typeof report.verifiedThrough==='number'?report.verifiedThrough:undefined;
+        return {result:text(JSON.stringify({status,verifiedThrough:steps})),
+          isError:!!item.error||item.status==='failed'||result.isError===true||!['observed','verified','delivered'].includes(status)};
+      }
       const error = item.error as Obj | null | undefined;
       if (error && typeof error.message === "string") return { result: text(error.message), isError: true };
       return { result: text(stringify(item.result)), isError: item.status === "failed" };

@@ -8,8 +8,9 @@ import {WebSocketServer,WebSocket} from 'ws';
 import {identity} from './identity.js';
 
 type Device={id:string;scope:string;name:string;fingerprint:string};
-type Socket={ws:WebSocket;device:Device;window:string;maxAccess:'control'|'view';epoch:string;last:number};
-type Lease={accept?:(ok:boolean)=>void;link:Socket;scope:string;task:string;access:'control'|'view';id:string;token:string;expires:number;
+type Socket={ws:WebSocket;device:Device;window:string;maxAccess:'control'|'view';epoch:string;last:number;
+  stopping?:{grant:string;finish:(ack:boolean)=>void}};
+type Lease={accept?:(ok:boolean)=>void;link:Socket;scope:string;task:string;access:'control'|'view';id:string;token:string;expires:number;ready:boolean;readyBy:number;
   current:()=>Promise<boolean>;pending?:{id:string;image?:{mimeType:string;data:string};done:(v:Result)=>void}};
 type Result={status:string;[k:string]:unknown};
 type Options={root:string;bind:string;port:number};
@@ -31,6 +32,7 @@ export class DesktopBridge {
   private ticker?:NodeJS.Timeout;
   private writes=Promise.resolve();
   constructor(private readonly config:Options){}
+  get enabled(){return !!this.ticker&&!!this.api?.listening&&!!this.local?.listening;}
   get port(){const a=this.api?.address();return a&&typeof a!=='string'?a.port:0;}
 
   async start(){
@@ -83,7 +85,8 @@ export class DesktopBridge {
       req.on('end',()=>{
         void (async()=>{
           const {tool,args}=JSON.parse(body);
-          if(!['run','inspect'].includes(tool)||!await lease.current()||res.destroyed)throw Error();
+          if(!['run','inspect'].includes(tool)||res.destroyed)throw Error();
+          if(!await lease.current()){void this.revoke(lease);throw Error();}
           const result=await this.request(lease,tool,args,res);
           res.end(JSON.stringify(result));
         })().catch(()=>{res.writeHead(409);res.end('{"status":"refused"}');});
@@ -162,10 +165,13 @@ export class DesktopBridge {
         if(binary)throw Error();
         const m=JSON.parse(raw.toString());
         if(m.epoch!==link.epoch)return;
+        if(m.type==='stopped'&&link.stopping&&m.grant===link.stopping.grant){
+          link.stopping.finish(true);return;
+        }
         const lease=[...this.grants.values()].find(g=>g.link===link&&g.id===m.grant);
         if(!lease)return;
         if(m.type==='granted'){lease.accept?.(true);return;}
-        if(m.type==='stopped'){this.revoke(lease);return;}
+        if(m.type==='stopped'){void this.revoke(lease,true);return;}
         if(m.type!=='result'||!lease.pending||m.id!==lease.pending.id)return;
         if(!validText(m.result?.status,48))throw Error();
         delete m.result.image;
@@ -177,27 +183,39 @@ export class DesktopBridge {
   private drop(link:Socket){
     if(this.links.get(link.device.id)!==link)return;
     this.links.delete(link.device.id);
+    link.stopping?.finish(false);
     for(const g of this.grants.values())if(g.link===link)this.revoke(g);
     link.ws.terminate();
   }
-  private revoke(g:Lease){
-    if(this.grants.get(key(g.scope,g.task))!==g)return;
+  private async revoke(g:Lease,alreadyStopped=false):Promise<boolean>{
+    if(this.grants.get(key(g.scope,g.task))!==g)return false;
     this.grants.delete(key(g.scope,g.task));
     g.accept?.(false);
-    if(g.link.ws.readyState===WebSocket.OPEN)g.link.ws.send(JSON.stringify({type:'stop',grant:g.id,epoch:g.link.epoch}));
     g.pending?.done({status:'effect_unknown',reason:'desktop_stopped'});
+    const link=g.link;
+    if(alreadyStopped)return true;
+    if(this.links.get(link.device.id)!==link||link.ws.readyState!==WebSocket.OPEN)return false;
+    // Invalidate the credential synchronously. Do not hand the window to a
+    // second task while the companion is still cancelling the first one.
+    return new Promise<boolean>(resolve=>{
+      const timer=setTimeout(()=>this.drop(link),2000);
+      link.stopping={grant:g.id,finish:ack=>{
+        clearTimeout(timer);delete link.stopping;resolve(ack);
+      }};
+      link.ws.send(JSON.stringify({type:'stop',grant:g.id,epoch:link.epoch}));
+    });
   }
   private sweep(){
     const now=Date.now();
     for(const [code,t] of this.codes)if(t.until<=now)this.codes.delete(code);
-    for(const g of this.grants.values())if(g.expires<=now)this.revoke(g);
+    for(const g of this.grants.values())if(g.expires<=now||!g.ready&&g.readyBy<=now)this.revoke(g);
     for(const link of this.links.values()){
       if(now-link.last>15000)this.drop(link);
       else if(now-link.last>=5000&&link.ws.readyState===WebSocket.OPEN)link.ws.ping();
     }
   }
   private request(g:Lease,tool:string,args:unknown,res:import('node:http').ServerResponse){
-    if(res.destroyed||this.grants.get(key(g.scope,g.task))!==g||Date.now()>=g.expires||g.link.ws.readyState!==WebSocket.OPEN||
+    if(res.destroyed||!g.ready||this.grants.get(key(g.scope,g.task))!==g||Date.now()>=g.expires||g.link.ws.readyState!==WebSocket.OPEN||
        g.pending||tool==='run'&&g.access!=='control')return Promise.resolve({status:'refused'});
     return new Promise<Result>(resolve=>{
       const id=randomUUID();
@@ -220,10 +238,15 @@ export class DesktopBridge {
   context(scope:string,task:string){
     const g=this.grants.get(key(scope,task)),a=this.local?.address();
     if(!g||g.accept||g.expires<=Date.now()||!a||typeof a==='string')return undefined;
-    return {url:'http://127.0.0.1:'+a.port+'/desktop',token:g.token,access:g.access};
+    return {url:'http://127.0.0.1:'+a.port+'/desktop',token:g.token,access:g.access,
+      reportToolsReady:(ok:boolean)=>{
+        if(this.grants.get(key(scope,task))!==g)return;
+        if(!ok||g.expires<=Date.now()||!g.ready&&g.readyBy<=Date.now()){void this.revoke(g);return;}
+        g.ready=true;
+      }};
   }
   async handle(scope:string,body:Request,current:()=>Promise<boolean>=async()=>false){
-    if(!this.ticker)throw Error('Desktop Runner 未启用');
+    if(!this.enabled)throw Error('桌面连接未启用，请检查 Host 内网监听配置');
     const {action,conversationId:task,device:id}=body;
     const d=id&&this.devices.get(id);
     const link=id&&this.links.get(id);
@@ -232,9 +255,9 @@ export class DesktopBridge {
       const devices=[...this.devices.values()].filter(x=>x.scope===scope).map(x=>{
         const target=this.links.get(x.id);
         return {id:x.id,name:x.name,online:!!target,epoch:target?.epoch,window:target?.window,maxAccess:target?.maxAccess,
-          busy:!!target&&[...this.grants.values()].some(l=>l.link===target)};
+          busy:!!target&&(!!target.stopping||[...this.grants.values()].some(l=>l.link===target))};
       });
-      return {enabled:true,devices,active:g?{id:g.id,device:g.link.device.id,access:g.access,expires:g.expires}:null};
+      return {enabled:true,devices,active:g?{id:g.id,device:g.link.device.id,access:g.access,expires:g.expires,ready:g.ready}:null};
     }
     if(action==='pair'){
       for(const [code,t] of this.codes)if(t.scope===scope)this.codes.delete(code);
@@ -250,21 +273,24 @@ export class DesktopBridge {
     }
     if(!validText(task,128))throw Error('请选择 Codex 对话');
     if(action==='stop'){
-      if(g&&g.id===body.grant)this.revoke(g);
-      return {ok:true};
+      const confirmed=!!g&&g.id===body.grant&&await this.revoke(g);
+      return {ok:true,confirmed};
     }
     if(action==='renew'&&g&&g.id===body.grant&&g.expires>Date.now()){
-      if(!await g.current()||this.grants.get(key(scope,task))!==g||g.expires<=Date.now())throw Error('桌面授权失效');
+      if(!await g.current()||this.grants.get(key(scope,task))!==g||g.expires<=Date.now()){
+        void this.revoke(g);throw Error('桌面授权失效');
+      }
       g.expires=Date.now()+15000;
       g.link.ws.send(JSON.stringify({type:'renew',grant:g.id,epoch:g.link.epoch}));
-      return {ok:true};
+      return {ok:true,ready:g.ready};
     }
     if(action!=='connect'||!d||d.scope!==scope||!link||!['view','control'].includes(body.access!))throw Error('桌面设备不可用');
     if(body.epoch!==link.epoch)throw Error('共享窗口已改变，请刷新设备后重新确认');
     if(body.access==='control'&&link.maxAccess!=='control')throw Error('设备仅允许查看');
     if(!await current()||this.links.get(d.id)!==link||link.ws.readyState!==WebSocket.OPEN)throw Error('桌面或对话已改变');
-    if(this.grants.has(key(scope,task))||[...this.grants.values()].some(l=>l.link===link))throw Error('已有对话连接，请先停止');
-    const lease:Lease={scope,task,link,access:body.access==='control'?'control':'view',id:randomUUID(),expires:Date.now()+15000,token:secret(),current};
+    if(link.stopping||this.grants.has(key(scope,task))||[...this.grants.values()].some(l=>l.link===link))throw Error('已有对话连接，请先停止');
+    const lease:Lease={scope,task,link,access:body.access==='control'?'control':'view',id:randomUUID(),expires:Date.now()+15000,
+      ready:false,readyBy:Date.now()+30000,token:secret(),current};
     this.grants.set(key(scope,task),lease);
     const accepted=await new Promise<boolean>(resolve=>{
       const timer=setTimeout(()=>this.revoke(lease),4000);
@@ -272,7 +298,7 @@ export class DesktopBridge {
       link.ws.send(JSON.stringify({type:'grant',grant:lease.id,epoch:link.epoch,access:lease.access}));
     });
     if(!accepted||this.grants.get(key(scope,task))!==lease)throw Error('设备未确认桌面授权，请刷新后重试');
-    return {id:lease.id,device:d.id,access:lease.access,expires:lease.expires};
+    return {id:lease.id,device:d.id,access:lease.access,expires:lease.expires,ready:false};
   }
 
   async close(){

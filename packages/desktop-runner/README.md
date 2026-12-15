@@ -40,10 +40,17 @@ and initialize a new empty directory. All clients must re-pair.
    permission in the local picker as well as the browser.
 4. In an idle Codex task type `/desktop`, choose the current device and
    access, then connect. Keep the tab visible. Only the idle task's native
-   process is recycled; the first real prompt remains yours.
+   process is recycled. Wait for **桌面查看** or **桌面操作**. The badge
+   remains in preparation until Codex reports the requested tool inventory.
 5. Try “读取共享窗口里可用的控件，不要点击” first. Prefer inspect
    without images, then a single run using the latest view and explicit
    waits/checks. Use the top-bar stop button or Ctrl+Alt+F9 in Windows.
+
+The Host plugin list shows the bundled version and actual listener state.
+Native Codex can see requested screenshots, OCR and field values. The Web
+tool history only shows status and step counts. Do not share sensitive
+windows. A user stop invalidates the grant immediately. A missed device
+acknowledgement is reported separately. Stop does not undo submitted input.
 
 ## Verification without a model
 
@@ -57,3 +64,8 @@ or model turn. Native Windows verification is a separate foreground fixture.
 node scripts/probe-desktop-runner.mjs /path/to/pi-coffee/packages/desktop-runner
 node scripts/probe-desktop-web.mjs /path/to/pi-coffee/packages/desktop-runner
 ```
+
+Set `COFFEE_DESKTOP_MEASURE=1` for 30 paired warm measurements of a
+six-step synthetic update. The output arrays give p50 and p95 milliseconds
+for direct device invocation, the loopback MCP path and their paired delta.
+These figures exclude the model, a physical LAN and real UI Automation.

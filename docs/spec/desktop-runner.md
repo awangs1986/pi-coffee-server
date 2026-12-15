@@ -7,8 +7,11 @@
 - Codex 优先。现有 Web 登录 → 用户选择设备与对话 → 独立 Host 插件 → 一条设备主动建立的 WSS 连接。设备端是 Windows 交互助手。未提供 Pi 兼容层、任意脚本、Mac 客户端、通用 SSH 降级或跨账号设备共享。普通聊天不注入桌面提示词，配对、打开窗口、停止不向模型发送新任务。
 - 启用后，Web 左上角「桌面设备」和 `/desktop` 单独管理设备；不使用或改写 SSHME / 测试机配置。临时配对码单次使用，5 分钟有效，首次核对服务器证书指纹；随后凭每设备证书接入。每次只同步本机主动分享的一个窗口。进入其他对话、隐藏页面、断开或失联会停止或超时撤权，不恢复控制或重放。操作用户与本机用户均可停止。此功能沿用同主机软隔离假设，不对恶意的同 UID 系统进程提供隔离保证。
 - [Host](../../src/host/server.ts) 对用户、任务生命周期和设备窗口代次复核，拒绝繁忙与排队中的对话。在已确认授权的空闲对话上重建原生进程；[Codex 适配器](../../src/host/codex-adapter.ts) 只为此任务挂载 `coffee_desktop`。停止立即失去操作权限；已经启动的 Codex 可能仍列出失效的工具，直到重开。
-- [MCP 接口](../../packages/desktop-runner/mcp.ts)：只读仅有 `inspect({query?, image?})`。控制另有 `run({base,steps,deadlineMs?,evidence?})`，必须先 inspect；批量上限 12 步，默认 8 秒，最长 15 秒。支持 set、invoke、select、wait、check 和绑定新鲜截图的首步 click。标识为 `ref` 或唯一 `find:{role,name}`。只读状态、文本或单个窗口图以 MCP 内容返回，控制回执一般不带图。不会对不确定输入做网络重试。浏览器和 Host 通过短租约续期，并允许立即撤销。
-- 第一版在同一窗口内按属性回读和有界退避等待，不跨子窗口自动操作。示例：`{"base":"<view>","steps":[{"op":"set","ref":"<checkbox>","value":true},{"op":"invoke","ref":"<button>"},{"op":"wait","find":{"role":"text","name":"Applied"},"timeoutMs":2000}]}`。原生 UIA 负责标准控件，无需用户安装 Pi；PrintWindow 只采指定窗口。可选 v4 WGC 用于图像观察；多模态结果由单独的同端口 HTTPS 请求传输，不支持远程任意路径。帧和回执预算与保留策略见实现。音频验收、游戏引擎专用动作和对话框自动续跑不在本次范围。
+- Web 在设备确认后显示「正在准备 Codex 桌面」。[原生适配器](../../src/host/codex/desktop.ts) 再向该线程查询工具列表，最长等待 5 秒，只重试元数据读取。权限与实际工具完全一致才允许调用。若原生线程一直没有启动，准备授权最迟 30 秒失效。就绪后每 5 秒续期，失联 15 秒超时。左上角的 Host 插件列表区分内置版本和实际监听状态。
+- [MCP 接口](../../packages/desktop-runner/mcp.ts) 的查看模式提供 `inspect({query?,offset?,image?,ocr?})`。每页最多 60 个控件，超出传输预算时通过 `nextOffset` 续读。原生 UIA 用于标准控件，PrintWindow 只采选定窗口。可选 v4 WGC 支持按需读取单窗口截图或文字，OCR 文本上限 3 KiB，不能用于生成点击坐标。控件可用时优先用控件，截图和 OCR 互斥。截图最大 256 KiB，走同端口单独的 HTTPS 请求。模型和原生历史可能包含屏幕内容，Coffee 的实时工具流和重载历史只投影操作类型、状态与计数。
+- 操作模式另有 `run({base,steps,deadlineMs?,evidence?})`。首次调用先 inspect，之后可沿用返回的 `nextView`。每批至多 12 步，默认 8 秒，最长 15 秒。控件用 `ref` 或唯一的 `find:{role,name}` 指定。set、select、expand、scroll 均检查原控件上的实际变化。invoke 和基于新鲜帧的首步 click 后，继续输入前必须 wait 或 check 一个之前不成立的条件。单纯送达标记为 delivered，效果不确定时停止并要求重读。回执仅保存摘要与进度，24 小时后在下一轮清理时回收，最多 4096 项。断开或丢回包不重试输入。
+- Web 停止时 Host 先撤权，等待设备确认，2 秒未确认即断开该设备连接。已送达应用的动作无法撤回。设备上的 Ctrl+Alt+F9 或关闭选择器可直接停止共享。
+- 单窗口示例 `{"base":"<view>","steps":[{"op":"set","ref":"<checkbox>","value":true},{"op":"invoke","ref":"<button>"},{"op":"wait","find":{"role":"text","name":"Applied"},"timeoutMs":2000}]}`。音频验收、游戏专用接口和跨窗口自动续跑仍待验证。
 
 **下文为原始设计与演进目标，不是已交付能力或实测结果。** 例如更长批次、自动 OCR 降级、持久状态查询、macOS 和性能门槛仍需分别验证。
 

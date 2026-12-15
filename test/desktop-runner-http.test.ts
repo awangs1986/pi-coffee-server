@@ -19,6 +19,9 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  const web=new WebServer({port:0,hostUrl:base.replace('http:','ws:')+'/host',hostToken:'test',defaultUser:'alice',allowUnauthenticated:true});
  await web.start();cleanup.push(()=>web.close());
  const url='http://127.0.0.1:'+web.address().port;
+ const release=await (await fetch(url+'/api/release')).json();
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.1.0',effectiveVersion:'0.1.0'});
+ expect(JSON.stringify(release.hostPlugins)).not.toContain(root);
  const call=(action:string,origin=url)=>fetch(url+'/api/desktop',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action})});
  expect((await call('pair','http://other.invalid')).status).toBe(403);
  const response=await call('pair');
@@ -28,4 +31,15 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  expect(ticket.fingerprint).toMatch(/^[0-9A-F:]+$/);
  expect(JSON.stringify(await (await call('list')).json())).not.toContain(ticket.code);
  expect((await call('connect')).ok).toBe(false);
+});
+it('ships in the ordinary Host with the desktop listener disabled',async()=>{
+ const host=new HostServer({port:0,token:'disabled',factory});
+ await host.start();cleanup.push(()=>host.close());
+ const web=new WebServer({port:0,hostUrl:'ws://127.0.0.1:'+host.address().port+'/host',hostToken:'disabled',allowUnauthenticated:true,defaultUser:'alice'});
+ await web.start();cleanup.push(()=>web.close());
+ const url='http://127.0.0.1:'+web.address().port;
+ const release=await (await fetch(url+'/api/release')).json();
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.1.0'});
+ const result=await fetch(url+'/api/desktop',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:'{"action":"pair"}'});
+ expect(await result.json()).toEqual({enabled:false,devices:[]});
 });

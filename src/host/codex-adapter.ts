@@ -38,6 +38,7 @@ import {
 } from "./pi-adapter.js";
 import { CodexAppServer, type Json, type Obj, type PendingServerRequest } from "./codex/rpc.js";
 import { countMessages, projectTurns, toIso, toolCallOf, toolResultOf, toUserInput } from "./codex/translate.js";
+import { desktopToolsReady, type DesktopLaunch } from './codex/desktop.js';
 import { readCodexHistory } from "./codex/history.js";
 import { unknownHistory } from "./native/history-source.js";
 import type { AgentHistoryRead, NativePromptAcceptance } from "./agent-adapter.js";
@@ -88,7 +89,7 @@ export const CODEX_QUESTION_INSTRUCTION = 'In this Web client, ask choices with 
   args?: string[];
   env?: Record<string, string>;
   envForSession?:()=>Promise<Record<string,string>>;
-  desktopContext?:()=>Promise<{url:string;token:string;access:string}|undefined>;
+  desktopContext?:()=>Promise<DesktopLaunch|undefined>;
   mishuContext?:()=>Promise<MishuSourceContext|undefined>;
   /** Where PI Coffee session ids that predate their Codex thread are remembered (keep it beside the session store, not in the agent's cwd). */
   mappingFile?: string;
@@ -114,6 +115,7 @@ export function codexFactoryWriterCustody(factory:unknown){return typeof factory
 export class CodexSessionFactory implements PiSessionFactory {
   private readonly options: CodexSessionFactoryOptions;
   private server?: CodexAppServer;
+  private readonly desktopLaunches=new WeakMap<CodexAppServer,DesktopLaunch>();
   private connecting?: Promise<CodexAppServer>;
   private listingReads = 0;
   private readonly failedListingsUntil=new Map<string,number>();
@@ -225,6 +227,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     try { await server.start(this.options.clientName ?? "pi_coffee", this.options.clientVersion ?? "0.1.0"); }
     catch (error) { await server.stop(); throw error; }
     this.server = server;
+    if(desktop)this.desktopLaunches.set(server,desktop);
     this.rateLimits = undefined;
     this.rateLimitsReadAt = 0;
     this.rateLimitsUnavailable = false;
@@ -459,6 +462,11 @@ export class CodexSessionFactory implements PiSessionFactory {
     session.absorbThread(thread);
     try { await this.options.onBound?.(options.sessionId,String(thread.id)); }
     catch(error){ await session.stop(); throw error; }
+    const desktop=this.desktopLaunches.get(server);
+    if(desktop){
+      this.desktopLaunches.delete(server);
+      desktop.reportToolsReady(await desktopToolsReady(server,String(thread.id),desktop.access));
+    }
     this.live.add(session);
     session.onStop = () => this.release(session);
     return session;

@@ -1,4 +1,5 @@
 const LABELS = {
+  '@pi-coffee/desktop-runner': 'Desktop Runner',
   'pi-coffee-harness': 'Harness',
   'pi-coffee-lsp': 'LSP',
   'context-handoff': 'Handoff',
@@ -28,13 +29,18 @@ export function appendPluginVersions(target, plugins) {
       if (!Object.hasOwn(LABELS,plugin.name) || !Object.hasOwn(STATES,plugin.state)) continue;
       const row = document.createElement('section');
       const name = document.createElement('strong');
-      name.textContent = LABELS[plugin.name] + ' · ' + STATES[plugin.state];
+      const desktop=plugin.name==='@pi-coffee/desktop-runner';
+      name.textContent = LABELS[plugin.name] + ' · ' + (desktop?(plugin.state==='selected'?'内网监听中':'未启用'):STATES[plugin.state]);
       row.append(name);
       const append = text => {
         const line = document.createElement('div');
         line.textContent = text;
         row.append(line);
       };
+      if(desktop){
+        append('Host 内置 '+(plugin.installedVersion||'未知')+' · Codex');
+        details.append(row);continue;
+      }
       append('安装 '+(plugin.installedVersion||'未知')+' · 选用 '+(plugin.effectiveVersion||'—'));
       append('锁定制品 '+(plugin.artifactVersion||'未知'));
       if (plugin.source) {

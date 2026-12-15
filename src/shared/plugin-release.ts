@@ -8,7 +8,7 @@ export const PLUGIN_REPOSITORIES = {
 export type CoffeePluginName = keyof typeof PLUGIN_REPOSITORIES;
 type Selection = 'selected' | 'disabled' | 'conditional' | 'missing' | 'override';
 export interface PluginRelease {
-  name: CoffeePluginName;
+  name: CoffeePluginName | '@pi-coffee/desktop-runner';
   state: Selection;
   installedVersion?: string;
   effectiveVersion?: string;
@@ -26,6 +26,14 @@ export function publicPluginReleases(value: unknown): PluginRelease[] | undefine
   const result: PluginRelease[] = [];
   const seen = new Set<string>();
   for (const row of value.slice(0,8)) {
+    // This bridge is versioned in Server itself. It has no Pi package pin.
+    if(row?.name==='@pi-coffee/desktop-runner'&&!seen.has(row.name)){
+      const version=pluginVersion(row.installedVersion);
+      if(!version||!['disabled','selected'].includes(row.state))continue;
+      result.push({name:row.name,state:row.state,installedVersion:version,
+        ...(row.state==='selected'?{effectiveVersion:version}:{})});
+      seen.add(row.name);continue;
+    }
     if (!row || typeof row.name !== 'string' || !Object.hasOwn(PLUGIN_REPOSITORIES,row.name) || seen.has(row.name)) continue;
     if (!['selected','disabled','conditional','missing','override'].includes(row.state)) continue;
     const name = row.name as CoffeePluginName;
