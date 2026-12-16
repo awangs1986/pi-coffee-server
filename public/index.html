@@ -466,12 +466,13 @@
     </dialog>
     <dialog id="desktop-dialog" class="runners-dialog" aria-labelledby="desktop-title">
       <div class="runner-heading"><h2 id="desktop-title">桌面设备</h2><button id="desktop-close" class="icon-btn" type="button" aria-label="关闭桌面设备">✕</button></div>
-      <p class="runner-help">在目标电脑打开 Coffee Desktop，选择要分享的窗口。每次只连接当前 Codex 对话。</p>
+      <p class="runner-help">在目标电脑打开 Coffee Desktop，选择要分享的窗口。仅连接当前对话。SSH 关联要求助手和 SSH 使用同一 Windows 账号。</p>
       <div class="runner-form-foot">
         <button id="desktop-pair" class="btn small" type="button">生成配对码</button>
         <button id="desktop-refresh" class="btn small" type="button">刷新设备</button>
       </div>
       <pre id="desktop-code" hidden></pre>
+      <p id="desktop-purpose" class="runner-help"></p>
       <label>已配对设备<select id="desktop-devices"></select></label>
       <label>本次权限<select id="desktop-access"><option value="view">仅查看</option><option value="control">允许操作</option></select></label>
       <p id="desktop-status" role="status" class="runner-help"></p>
@@ -487,6 +488,7 @@
       <form id="sshme-form" autocomplete="off">
         <div class="runner-fields">
           <label class="runner-wide">你的电脑系统<select id="sshme-platform"><option value="linux">Linux</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
+          <label class="runner-wide"><input id="sshme-desktop" type="checkbox">同时共享窗口（Windows，连接就绪后发送）</label>
           <label>SSH 地址<input id="sshme-host" required maxlength="253" placeholder="确认你的电脑 IP" /></label>
           <label>端口<input id="sshme-port" type="number" min="1" max="65535" value="22" required /></label>
           <label>用户名<input id="sshme-username" required maxlength="64" autocomplete="off" /></label>

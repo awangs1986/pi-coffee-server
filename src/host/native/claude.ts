@@ -1,3 +1,4 @@
+import {desktopServer,endpoint,isDesktopTool,privateOutput} from '../desktop/client.js';
 import {LiveRunEvidence} from './live-run-evidence.js';
 import {assertNativePrompt,nativeCommandAllowed} from './commands.js';
 import {NativeSettingsStore} from './settings.js';
@@ -64,13 +65,13 @@ async function projectClaudeHistory(source: string, nativeId: string): Promise<{
     for (const block of blocks) {
       if (block.type === "tool_use") {
         if (typeof block.id !== "string") throw new Error("Claude tool ID is missing");
-        const entry: HistoryEntry = { kind: "tool", id: block.id, name: block.name, args: block.input ?? {} };
+        const entry: HistoryEntry = { kind: "tool", id: block.id, name: block.name, args: isDesktopTool(block.name)?{}:block.input ?? {} };
         const previous = byId.get(block.id);
         if (previous?.kind === "tool") Object.assign(previous, entry);
         else { entries.push(entry); byId.set(entry.id, entry); }
       } else if (block.type === "tool_result") {
         const tool = byId.get(block.tool_use_id);
-        if (tool?.kind === "tool") { tool.result = typeof block.content === "string" ? block.content : JSON.stringify(block.content); tool.isError = Boolean(block.is_error); }
+        if (tool?.kind === "tool") { tool.result = isDesktopTool(tool.name)?privateOutput:typeof block.content === "string" ? block.content : JSON.stringify(block.content); tool.isError = Boolean(block.is_error); }
       }
     }
   }
@@ -90,6 +91,7 @@ export class ClaudeSession implements AgentSession {
   private models:any[]=[];
   private questions=new NativeQuestions(event=>this.emit(event));
   private requests=new Map<string,{requestId:string;request:any}>();
+  private readonly desktopCalls=new Set<string>();
   private streaming=false;
   private interruptRequested=false;
   private backgroundKnown=false;
@@ -106,7 +108,7 @@ export class ClaudeSession implements AgentSession {
   constructor(command:NativeCommand,private cwd:string,binding:NativeBinding,private save:(binding:NativeBinding)=>Promise<void>,extraDirs:string[]=[],instructions?:string,private preparation=false,private settings=new NativeSettingsStore(),metadataOnly=false) {
     this.recoveryUnknown=binding.writers==="unknown";this.nativeId=binding.id??binding.requestedId!;this.bound=binding.state==="bound";
     const addDirArgs=extraDirs.flatMap(dir=>["--add-dir",dir]);
-    this.process=new NativeProcess(command,["--print","--input-format","stream-json","--output-format","stream-json","--verbose","--include-partial-messages","--permission-prompts","host","--permission-prompt-tool","stdio",...addDirArgs,...(metadataOnly?['--no-session-persistence','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--settings','{"disableAllHooks":true}']:[]),...(preparation?['--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--disable-slash-commands','--settings','{"disableAllHooks":true}']:[]),...(instructions?["--append-system-prompt",instructions]:[]),this.bound?"--resume":"--session-id",this.nativeId],cwd);
+    this.process=new NativeProcess(command,["--print","--input-format","stream-json","--output-format","stream-json","--verbose","--include-partial-messages","--permission-prompts","host","--permission-prompt-tool","stdio",...addDirArgs,...(!metadataOnly&&!preparation&&endpoint(command.env??{})?['--mcp-config',JSON.stringify({mcpServers:{coffee_desktop:desktopServer()}})]:[]),...(metadataOnly?['--no-session-persistence','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--settings','{"disableAllHooks":true}']:[]),...(preparation?['--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--disable-slash-commands','--settings','{"disableAllHooks":true}']:[]),...(instructions?["--append-system-prompt",instructions]:[]),this.bound?"--resume":"--session-id",this.nativeId],cwd);
     this.home=command.env?.CLAUDE_CONFIG_DIR??process.env.CLAUDE_CONFIG_DIR??join(homedir(),".claude");
     this.process.onMessage=message=>this.handle(message);
     this.process.onExit=()=>{
@@ -171,10 +173,10 @@ export class ClaudeSession implements AgentSession {
       const blocks=Array.isArray(message.message?.content)?message.message.content:[{type:"text",text:message.message?.content??""}];
       const text=blocks.filter((block:any)=>block.type==="text").map((block:any)=>block.text).join("\n");
       if(typeof message.uuid==="string" && text)this.emit({type:"sync_entity",entry:{kind:"user",id:message.uuid,text}});
-      for(const block of blocks)if(block.type==="tool_result")this.emit({type:"tool_update",id:block.tool_use_id,status:block.is_error?"failed":"completed",result:typeof block.content==="string"?block.content:JSON.stringify(block.content),isError:Boolean(block.is_error)});
+      for(const block of blocks)if(block.type==="tool_result")this.emit({type:"tool_update",id:block.tool_use_id,status:block.is_error?"failed":"completed",result:this.desktopCalls.delete(block.tool_use_id)?privateOutput:typeof block.content==="string"?block.content:JSON.stringify(block.content),isError:Boolean(block.is_error)});
     }
     if(message.type==="assistant"){
-      for(const block of message.message.content??[])if(block.type==="tool_use")this.emit({type:"tool_update",id:block.id,name:block.name,args:block.input,status:"inProgress"});
+      for(const block of message.message.content??[])if(block.type==="tool_use"){if(isDesktopTool(block.name))this.desktopCalls.add(block.id);this.emit({type:"tool_update",id:block.id,name:block.name,args:isDesktopTool(block.name)?{}:block.input,status:"inProgress"});}
       const text=(message.message.content??[]).filter((b:any)=>b.type==="text").map((b:any)=>b.text).join("\n");
       if(text)this.emit({type:"message_completed",id:message.message.id??message.uuid,text});
     }

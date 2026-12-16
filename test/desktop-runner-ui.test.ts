@@ -53,3 +53,25 @@ it('keeps stop pending until a receipt arrives and warns on loss of device ackno
  expect(notify).toHaveBeenCalledWith(expect.stringContaining('Ctrl+Alt+F9'));
  expect(node('live').hidden).toBe(true);
 });
+it('routes Pi SSHME only after tool readiness, sends once and never across tasks',async()=>{
+ vi.useFakeTimers();
+ document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
+ HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'));};
+ const calls:any[]=[],ready=vi.fn();
+ let id='selected',count=0;
+ vi.stubGlobal('fetch',vi.fn(async(_path,init)=>{
+  const body=JSON.parse(init.body);calls.push(body);
+  return {ok:true,json:async()=>body.action==='list'?{enabled:true,devices:[{id:'PC',epoch:'e',online:true,maxAccess:'control',name:'Test'}]}:
+    body.action==='renew'?{ready:++count>1}:{id:'lease',access:'view',device:'PC',ready:false}};
+ }));
+ const controller=initDesktop({context:()=>({id,user:'one',engine:'pi',idle:true}),onOpen:vi.fn(),notify:vi.fn()});
+ await controller.open({purpose:'sshme',runnerId:'runner',onReady:ready});
+ node('connect').click();await vi.advanceTimersByTimeAsync(900);
+ expect(calls[1]).toMatchObject({action:'connect',purpose:'sshme',runnerId:'runner',epoch:'e',conversationId:id});
+ expect(ready).not.toHaveBeenCalled();
+ await vi.advanceTimersByTimeAsync(7000);
+ expect(ready).toHaveBeenCalledTimes(1);
+ id='other';controller.sync();await vi.advanceTimersByTimeAsync(5000);
+ expect(calls.at(-1)).toMatchObject({action:'stop',conversationId:'selected'});
+});

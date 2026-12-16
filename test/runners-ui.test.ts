@@ -15,7 +15,7 @@ it('opens from the Logo menu, saves/tests/edits/deletes without exposing a saved
   if(body.action==='delete')rows.splice(0);
   return {ok:true,json:async()=>structuredClone(data)};
  }));
- initRunners({onOpen:vi.fn()});
+ const onDesktop=vi.fn();initRunners({onOpen:vi.fn(),onDesktop});
  const click=(id:string)=>(document.getElementById(id) as HTMLButtonElement).click();
  click('runners-btn');await tick();expect(document.getElementById('runners-dialog')!.hasAttribute('open')).toBe(true);
  const fill=(id:string,value:string)=>{(document.getElementById(id) as HTMLInputElement).value=value;};
@@ -26,5 +26,9 @@ it('opens from the Logo menu, saves/tests/edits/deletes without exposing a saved
  (document.querySelector('[data-runner-action="test"]') as HTMLButtonElement).click();await tick();expect(document.getElementById('runners-status')!.textContent).toBe('连接成功');
  expect((document.getElementById('runner-password') as HTMLInputElement).value).toBe('');
  fill('runner-name','Changed');document.getElementById('runner-form')!.dispatchEvent(new Event('submit',{cancelable:true}));await tick();expect(calls.filter(c=>c.action==='save').at(-1).runner.id).toBe('runner-1');expect(rows).toHaveLength(1);
+ (document.querySelector('[data-runner-action="desktop"]') as HTMLButtonElement).click();
+ expect(onDesktop).toHaveBeenCalledWith('runner-1');
+ expect(document.getElementById('runners-dialog')!.hasAttribute('open')).toBe(false);
+ click('runners-btn');await tick();
  (document.querySelector('[data-runner-action="delete"]') as HTMLButtonElement).click();await tick();expect(calls.at(-2)).toMatchObject({action:'delete',id:'runner-1'});expect(document.querySelector('#runners-list')!.textContent).toContain('尚未配置');
 });

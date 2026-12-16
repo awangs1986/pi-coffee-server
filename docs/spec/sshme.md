@@ -1,5 +1,7 @@
 # SSHME assistance on the user's computer
 
+Server 1.35 · [Desktop Runner routing](desktop-routing.md). Windows assistance can opt into **同时共享窗口**. For this path an empty conversation may be created before window selection. Cancelling does not send the request. Command-only operation remains independent.
+
 Delivery: [Server #17](https://github.com/awangs1986/pi-coffee-server/issues/17).
 
 `/sshme <request>` is a case-insensitive Web command available in Pi, Codex and

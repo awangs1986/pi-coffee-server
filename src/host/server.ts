@@ -705,20 +705,33 @@ export class HostServer {
         const input=await readJson(req),id=input.conversationId;
         const scope=slot.user??'';
         if(input.action!=='connect'){json(res,200,await desktop.handle(scope,input));return;}
-        if(typeof id!=='string'||!slot.workspaces||slot.lifecycleLocks.has(id))throw Error('请选择空闲的 Codex 对话');
+        if(typeof id!=='string'||!slot.workspaces||slot.lifecycleLocks.has(id))throw Error('请选择空闲的对话');
         const release=holdTaskLifecycle(slot.lifecycleLocks,[id]);
         try{
           const task=await slot.workspaces.lookup(id);
-          if(!relayReady(task)||task.engine!=='codex'||task.runState==='running'||await slot.registry.preparationConflict(id))throw Error('请选择可用的 Codex 对话');
+          if(!relayReady(task)||task.runState==='running'||await slot.registry.preparationConflict(id))throw Error('请选择可用的对话');
           const live=slot.registry.get(id);
-          if(live)await requireTaskIdle(live,{native:true});
+          if(live&&!live.supportsLiveDesktop)await requireTaskIdle(live,{native:true});
           const generation=relayGeneration(task);
           const current=async()=>{
             const now=await slot.workspaces!.lookup(id);
-            return relayReady(now)&&now.engine==='codex'&&relayGeneration(now)===generation;
+            return relayReady(now)&&relayGeneration(now)===generation;
           };
-          const result=await desktop.handle(scope,input,current);
+          const manager=input.purpose==='sshme'?slot.sshme?.forConversation(id):
+            input.purpose==='testing'&&task.workspaceKind==='project'?slot.runners:undefined;
+          const runnerId=input.runnerId;
+          const match=manager&&typeof runnerId==='string'?(marker:string)=>manager.matchDesktop(runnerId,marker):undefined;
+          const result=await desktop.handle(scope,input,current,match,task.engine??'pi');
           try{
+            if(live?.supportsLiveDesktop){
+              const grant=desktop.context(scope,id);
+              if(!grant)throw Error('桌面授权已失效');
+              await live.attachDesktop(grant);
+              if(!await current()||!desktop.context(scope,id))throw Error('连接期间对话或设备已改变');
+              json(res,200,result);
+              return;
+            }
+            if(live)await requireTaskIdle(live,{native:true});
             // Only recycle this idle task: MCP launch settings belong to its native process.
             await slot.registry.stopIdle(id);
             await slot.factory.resetTaskRuntime?.(id);
@@ -1022,7 +1035,27 @@ export class HostServer {
       }) : undefined;
       const registry = new HostSessionRegistry({
         resolveWorkPromptLinks:scope.workspaces?(id,text)=>scope.workspaces!.resolveWorkPromptLinks(id,text):undefined,
-        turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.runners&&scope.workspaces?async id=>(await scope.workspaces!.lookup(id))?.workspaceKind==='project'?scope.runners!.guidance():undefined:undefined, onEvent:(id,event)=>{
+        turnInstructions:speech? id=>speech.prepare(id):undefined,queueStore:scope.workspaces?new QueueStore(join(scope.workspaces.root,'.coffee','input-queues'),scope.workspaces.backupWriterFence,async id=>(await scope.workspaces!.lookup(id))?.recoveryReceipt?.operationId):undefined, factory: scope.factory, ...this.registryOptions, runnerGuidance:scope.workspaces?async(id,text,requestId)=>{
+          const task=await scope.workspaces!.lookup(id);
+          const explicit=await scope.sshme?.assistance(id,text,requestId);
+          const desktop=await this.options.desktop?.status(user??'',id);
+          const attached=desktop?.purpose;
+          if(explicit&&(explicit.desktop?attached!=='sshme'||!['view','control'].includes(desktop!.state):!!attached))
+            throw Error('协助目标和当前桌面不一致，请停止共享后重新确认 /sshme');
+          const testing=!explicit&&attached!=='sshme'&&task?.workspaceKind==='project'&&(!attached||attached==='testing')
+            ?await scope.runners?.guidance():undefined;
+          if(!desktop&&!explicit)return testing;
+          if(!desktop)return {revision:'sshme',text:'SSH is for commands and files. Desktop Runner is disabled. Ask the operator to enable it for GUI tasks.'};
+          if(!attached&&!explicit&&!testing?.text)return;
+          const route=attached??(explicit?'sshme':'testing');
+          const prefix=(task?.engine??'pi')==='pi'?'coffee_desktop_':'coffee_desktop.';
+          const tools=prefix+'inspect'+(desktop.state==='control'?' and '+prefix+'run':'');
+          const ready=desktop.state==='view'||desktop.state==='control';
+          const guidance=desktop.state==='disabled'?'Desktop Runner is disabled. Ask the operator to enable it for GUI tasks.':ready?`Shared window (${route}, ${desktop.state}). Use ${tools} for GUI, inspect first. Only control permits run. Verify changes, never replay uncertain actions.`:
+            `Desktop Runner: ${desktop.state}. For GUI ask the user to ${route==='testing'?'connect the test computer desktop in test settings':'select window sharing in /sshme'}.`;
+          return {revision:JSON.stringify([testing?.revision,route,desktop.state]),text:[testing?.text,guidance+
+            ' Use SSH only for commands and files, never for screen capture or GUI input.'].filter(Boolean).join('\n')};
+        }:undefined, onEvent:(id,event)=>{
         const delivery = answerDeliveries?.observe(id, event);
         if (delivery) void this.trackBackground(delivery);
         index?.event(id,event);mishu?.event(id,event);
@@ -1063,6 +1096,10 @@ export class HostServer {
     this.slots.set(key, created);
     created.catch(() => this.slots.delete(key));
     return created;
+  }
+
+  async desktopStatus(scope:string|undefined,id:string){
+    return await this.options.desktop?.status(scope??'',id)??{state:'disabled'};
   }
 
   desktopContext(scope:string|undefined,id:string){

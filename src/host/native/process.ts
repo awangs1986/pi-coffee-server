@@ -6,7 +6,7 @@ export function nativeEnvironment(overrides: Record<string,string> = {}): NodeJS
   // caller's overrides so intentional workspace markers (DATA_ROOT, INITIAL_MODE,
   // SUBAGENTS_TEMP_ROOT, …) survive into the native child.
   const env = {...process.env};
-  for (const key of Object.keys(env)) if (/^(PI_COFFEE_|PI_SUBAGENTS_|PI_MCP_|PI_LSP_)/.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (/^(COFFEE_DESKTOP_|PI_COFFEE_|PI_SUBAGENTS_|PI_MCP_|PI_LSP_)/.test(key)) delete env[key];
   Object.assign(env, overrides);
   return env;
 }

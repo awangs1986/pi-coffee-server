@@ -25,7 +25,7 @@ export interface HostSessionOptions {
   queueStore?:QueueStore;
   completionForHistory?:(id:string)=>Promise<string|null>;
   turnInstructions?:(id:string)=>Promise<string|undefined>;
-  runnerGuidance?:(id:string)=>Promise<{revision:string;text?:string}|undefined>;
+  runnerGuidance?:(id:string,text:string,requestId?:string)=>Promise<{revision:string;text?:string}|undefined>;
   resolveWorkPromptLinks?:(id:string,text:string)=>Promise<string>;
   id?: string;
   factory: PiSessionFactory;
@@ -331,12 +331,13 @@ export class HostSession {
   }
 
   private async deliverWithRunnerGuidance<T>(text:string,deliver:(value:string)=>Promise<T>,generation:number,requestId?:string):Promise<T>{
+    const original=text;
     const isPrompt=!text.trimStart().startsWith('/');
     if(isPrompt&&requestId&&!automatedConversationRequest(requestId)&&this.resolveWorkPromptLinks&&/https?:\/\//i.test(text)){
       text=await this.resolveWorkPromptLinks(this.id,text).catch(()=>text);
       this.assertDelivery(generation);
     }
-    const guidance=isPrompt?await this.runnerGuidance?.(this.id):undefined;
+    const guidance=isPrompt?await this.runnerGuidance?.(this.id,original,requestId):undefined;
     this.assertDelivery(generation);
     const changed=guidance&&guidance.revision!==this.runnerRevision;
     const result=await deliver(changed&&guidance.text?text+'\n\n'+guidance.text:text);
@@ -467,6 +468,18 @@ export class HostSession {
       // The committed binding is changed only after preparation succeeds.
       throw error;
     }finally{this.contextChanging=false;this.onLifecycle?.(this);this.scheduleIdleCheck();}
+  }
+  get supportsLiveDesktop(){return !!this.pi?.attachDesktop;}
+  async attachDesktop(desktop:import('./desktop/client.js').DesktopEndpoint){
+    const adapter=this.ready();
+    if(!adapter.attachDesktop||this.isBusy||this.pendingUi.size)throw new SessionBusyError();
+    this.contextChanging=true;
+    try{
+      const state=await adapter.getState();
+      if(state.isStreaming||state.isCompacting||state.pendingMessageCount)throw new SessionBusyError();
+      await adapter.attachDesktop(desktop);
+      this.runnerRevision=undefined;
+    }finally{this.contextChanging=false;}
   }
   readNativeState():Promise<SessionState>{return this.ready().getState();}
   getHistory():Promise<import("./agent-adapter.js").AgentHistory>{return this.ready().getHistory();}

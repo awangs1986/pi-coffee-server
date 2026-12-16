@@ -28,3 +28,23 @@ export async function desktopToolsReady(server:Pick<CodexAppServer,'request'>,th
   }
   return false;
 }
+
+/** Persist only a capability-free function declaration. Never persist a lease. */
+export const desktopDiscovery:Obj={
+  type:'function',name:'coffee_remote_status',deferLoading:false,
+  description:'Check PI Coffee Desktop Runner before remote computer use, screenshots or GUI tests. Use coffee_desktop.inspect then, if allowed, coffee_desktop.run. SSH is for commands and files only.',
+  inputSchema:{type:'object',properties:{},additionalProperties:false},
+};
+export type DesktopStatus=()=>Promise<{state:string;purpose?:string}>;
+export async function discoverDesktop(params:Obj,threadId:string,status?:DesktopStatus):Promise<Obj>{
+  const invalid={success:false,errorMessage:'Desktop status unavailable. Do not replay input.'};
+  if(!status||params.threadId!==threadId||params.namespace!=null||params.tool!==desktopDiscovery.name||
+     !params.arguments||typeof params.arguments!=='object'||Array.isArray(params.arguments)||Object.keys(params.arguments).length)return invalid;
+  try{
+    const {state,purpose}=await status();
+    const next=state==='control'?'inspect before run, verify the result':state==='view'?'inspect only':
+      state==='preparing'?'wait for tools':state==='disabled'?'ask operator to enable Desktop Runner':
+      'ask user to connect /desktop or link via test settings or /sshme';
+    return {success:true,contentItems:[{type:'inputText',text:JSON.stringify({state,purpose,next})}]};
+  }catch{return invalid;}
+}
