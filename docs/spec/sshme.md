@@ -2,7 +2,7 @@
 
 **1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
 
-Server 1.35 · [Desktop Runner routing](desktop-routing.md). Windows assistance can opt into **同时共享窗口**. For this path an empty conversation may be created before window selection. Cancelling does not send the request. Command-only operation remains independent.
+With [Server 1.36](computer-use-core.md), SSHME confirms SSH and delivers the request once. Codex and Pi can ask for a window inline during the same task. Cancelling the window request sends no input to the window. Command-only assistance needs no window.
 
 Delivery: [Server #17](https://github.com/awangs1986/pi-coffee-server/issues/17).
 

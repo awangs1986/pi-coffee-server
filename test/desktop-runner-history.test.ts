@@ -34,3 +34,14 @@ it('waits for the native thread inventory and refuses a different capability set
  expect(calls).toBe(2);
  expect(await desktopToolsReady(rpc,'current','view')).toBe(false);
 });
+it('shows a desktop status lookup as status in live and resumed Codex history, without operation identifiers',()=>{
+ const item={id:'lookup',type:'mcpToolCall',server:'coffee_desktop',tool:'status',status:'completed',
+   arguments:{},result:{content:[{type:'text',text:JSON.stringify({state:'view',ready:true,lastOperation:{id:'PRIVATE',status:'delivered'}})}]}};
+ expect(toolCallOf(item)).toEqual({name:'coffee_desktop.status',args:{}});
+ expect(toolResultOf(item).isError).toBe(false);
+ const display=JSON.stringify(projectTurns([{items:[item]}]));
+ expect(display).toContain('coffee_desktop.status');
+ expect(display).toContain('view');
+ expect(display).not.toContain('PRIVATE');
+ expect(toolResultOf({...item,result:{content:[{type:'text',text:'{"state":"PRIVATE"}'}]}}).isError).toBe(true);
+});

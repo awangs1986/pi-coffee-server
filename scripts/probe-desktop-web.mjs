@@ -11,34 +11,60 @@ import {HostServer} from '../dist/src/host/server.js';
 import {WebServer} from '../dist/src/web/server.js';
 import {Workspaces} from '../dist/src/host/workspaces.js';
 import {RunnerManager} from '../dist/src/host/runners.js';
-import {access as exists} from 'node:fs/promises';
+import {writeFile,mkdir} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {desktopRequest} from '../dist/src/host/desktop/client.js';
 import {DesktopBridge} from '../dist/packages/desktop-runner/bridge.js';
 
 const {pair,serve}=await import(pathToFileURL(join(resolve(process.argv[2]),'connection.mjs')).href);
 const root=await mkdtemp(join(tmpdir(),'desktop-web-'));
 const desktop=new DesktopBridge({root:join(root,'tls'),bind:'127.0.0.1',port:0});
 const id='trial',workspaces=new Workspaces(join(root,'projects'),{taskRoot:join(root,'tasks')});
-await workspaces.createChatConversation(id,'codex');
-let starts=0,stops=0,prompts=0,delivered;
+const route=process.argv[3]??'standalone';
+const runners=new RunnerManager(join(root,'testing'));
+if(route==='standalone')await workspaces.createChatConversation(id,'codex');
+else{
+ const repo=join(root,'fixture');await mkdir(repo);
+ const git=(...args)=>execFileSync('git',['-C',repo,'-c','user.name=fixture','-c','user.email=fixture@invalid',...args]);
+ git('init','-b','main');git('commit','--allow-empty','-m','fixture');
+ const project=await workspaces.registerProject('Demo',repo);
+ await workspaces.createConversation(project.id,'main',id,'codex');
+ await runners.handle({action:'save',runner:{name:'Testing PC',host:'test.invalid',port:22,username:'tester',platform:'windows',workdir:''}});
+}
+let starts=0,stops=0,prompts=0,delivered,observed,inspected=0;
 const sshme=new RunnerManager(join(root,'sshme'),'sshme');
-const local=sshme.forConversation(id);
-let matches=0;
-local.run=async(_id,operation)=>{
- if(operation.kind==='test')return {code:0,stdout:'coffee-runner-ready',stderr:''};
- const mark=operation.command.match(/[a-f0-9-]{36}/)?.[0];
- assert.equal(operation.environment,'windows');
- await exists(join(root,'.coffee-desktop',mark));
- matches++;
- return {code:0,stdout:'coffee-desktop-match',stderr:''};
-};
+// The only substituted transport is the external SSH executable.
+const transport=join(root,'ssh');
+await writeFile(transport,`#!/usr/bin/env node
+const fs=require('node:fs'),cmd=process.argv.at(-1);
+const host=process.argv.at(-2);
+const source=Buffer.from(cmd.match(/-EncodedCommand ([^ )]+)/)?.[1]??'','base64').toString('utf16le');
+if(source.includes('coffee-desktop-match')){
+ const id=source.match(/[a-f0-9-]{36}/)?.[0];
+ if(host!==process.env.FIXTURE_PC||!id||!fs.existsSync(process.env.FIXTURE_ROOT+'/.coffee-desktop/'+id))process.exit(1);
+ console.log('coffee-desktop-match');
+}else console.log('coffee-runner-ready');
+`,{mode:0o700});
+process.env.PATH=root+':'+process.env.PATH;
+process.env.FIXTURE_ROOT=root;
+process.env.FIXTURE_PC=route==='testing'?'test.invalid':'home.invalid';
 const factory={list:async()=>[{id,engine:'codex',name:'Desktop'}],delete:async()=>false,create:async()=>{
  starts++;
- return {engine:'codex',onEvent:()=>()=>{},getState:async()=>({isStreaming:false,model:{provider:'codex',id:'gpt-6.3-astra'}}),
+ const ctx=await host.desktopAgent('alice',id);
+ ctx.reportToolsReady(true);
+ let emit=()=>{};
+ return {engine:'codex',onEvent:fn=>{emit=fn;return ()=>{emit=()=>{};};},getState:async()=>({isStreaming:false,model:{provider:'codex',id:'gpt-6.3-astra'}}),
  getHistory:async()=>({entries:[{id:'intro',kind:'assistant',text:'Fixture ready'}],leafId:'intro'}),
- getModels:async()=>({models:[]}),backgroundState:async()=>({known:true,active:0}),stop:async()=>stops++,prompt:async text=>{delivered=text;prompts++;}};
+ getModels:async()=>({models:[]}),backgroundState:async()=>({known:true,active:0}),stop:async()=>stops++,prompt:async text=>{
+   delivered=text;prompts++;
+   emit({type:'agent_start'});
+   emit({type:'message_end',message:{role:'user',content:[{type:'text',text}]}});
+   observed=await desktopRequest(ctx,'inspect',{});
+   emit({type:'agent_end',messages:[]});emit({type:'agent_settled'});
+ }};
 }};
 let browser,connection,web,access;
-const host=new HostServer({desktop,port:0,token:'fixture',factory,workspaces,scopeForUser:()=>({factory,workspaces,sshme})});
+const host=new HostServer({desktop,port:0,token:'fixture',factory,workspaces,scopeForUser:()=>({factory,workspaces,sshme,runners})});
 try{
  await host.start();
  web=new WebServer({port:0,hostUrl:'ws://127.0.0.1:'+host.address().port+'/host',hostToken:'fixture',allowUnauthenticated:true,defaultUser:'alice'});
@@ -50,8 +76,8 @@ try{
  page.on('pageerror',err=>errors.push(err.message));
  await page.goto('http://127.0.0.1:'+web.address().port+'/conversations/trial');
  await page.getByText('Fixture ready',{exact:false}).first().waitFor();
- await page.locator('#prompt').fill('/desktop');
- await page.locator('#prompt').press('Enter');
+ await page.locator('#brand-menu-btn').click();
+ await page.locator('#desktop-btn').click();
  await page.locator('#desktop-pair:enabled').click().catch(async err=>{
    console.error('desktop open:',await page.evaluate(()=>({
     active:document.querySelector('#desktop-dialog').open,
@@ -67,57 +93,75 @@ try{
  await page.waitForSelector('#desktop-code:not([hidden])');
  const [url,fp,code]=(await page.locator('#desktop-code').textContent()).split('\n');
  const conf=await pair({url,fingerprint:fp.split('：')[1],name:'Synthetic'},code.split('：')[1]);
- const assistant={maxAccess:'control',grant(_id,value){access=value;return true;},stop(){access=null;}};
+ const assistant={maxAccess:'control',grant(_id,value){access=value;return true;},stop(){access=null;},async call(){inspected++;return {status:'observed',view:'v1'};}};
  connection=serve(conf,assistant,'Window',undefined,root);
  for(let i=0;i<50&&!(await desktop.handle('alice',{action:'list'})).devices[0]?.online;i++)await delay(50);
- await page.locator('#desktop-refresh').click();
+ await page.locator('#desktop-close').click();
+ assert.equal(prompts,0);
+ assert.equal(inspected,0);
+ await page.locator('#prompt').fill((route==='sshme'?'/sshme ':'')+'Read the application settings.');
+ await page.locator('#prompt').press('Enter');
+ if(route==='sshme'){
+  await page.locator('#sshme-platform:enabled').selectOption('windows');
+  await page.locator('#sshme-host').fill('home.invalid');
+  await page.locator('#sshme-username').fill('fixture');
+  await page.locator('#sshme-connect').click();
+ }
+ await page.locator('#desktop-review').waitFor({timeout:4000});
+ assert.equal(prompts,1);
+ assert.equal(inspected,0);
+ assert.match(delivered,/Read the application settings/);
+ const label=route==='sshme'?'我的电脑':route==='testing'?'项目测试机':'共享窗口';
+ assert.ok((await page.locator('#desktop-message').innerText()).includes(label),'wrong desktop target');
+ assert.equal(delivered.includes(runners.configPath),route==='testing');
+ await page.locator('#prompt').fill('A draft stays here');
+ await page.locator('#desktop-review').click();
  await page.waitForSelector('#desktop-connect:enabled');
  assert.equal(await page.locator('#desktop-access').inputValue(),'view');
- await page.locator('#desktop-access').selectOption('control');
  await page.locator('#desktop-connect').click();
- await page.waitForSelector('#desktop-live:not([hidden])').catch(async err=>{
-   console.error('desktop status:',await page.locator('#desktop-status').textContent(),errors);
-   throw err;
- });
- for(let i=0;i<60&&starts<2;i++)await delay(100);
- assert.ok(starts>=2&&stops>=1,'Idle binding must be reopened for MCP');
- assert.equal(access,'control');
- assert.match(await page.locator('#desktop-live').textContent(),/正在准备/);
- host.desktopContext('alice',id).reportToolsReady(true);
- await page.locator('#desktop-live').filter({hasText:'桌面操作'}).waitFor();
+ await page.locator('#desktop-live').filter({hasText:'桌面查看'}).waitFor();
+ for(let n=0;n<40&&!observed;n++)await delay(100);
+ assert.equal(access,'view');
+ assert.equal(observed?.status,'observed');
+ assert.equal(observed.purpose,route);
+ assert.equal(inspected,1);
+ assert.equal(await page.locator('#prompt').inputValue(),'A draft stays here');
  assert.equal(host.desktopContext('bob',id),undefined);
- await page.locator('#desktop-live').click();
- for(let i=0;i<50&&access;i++)await delay(50);
- assert.equal(access,null);
- assert.equal(prompts,0);
- assert.deepEqual(errors,[]);
- console.log('DESKTOP_CHROMIUM_HOST_OK');
+ if(route==='sshme'){
+  // The SSHME dialog saves the confirmed profile each time, even if it has not changed.
+  const renewed=await page.evaluate(async id=>{
+   const post=async(path,data)=>{
+    const response=await fetch('/api/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversationId:id,...data})});
+    return {ok:response.ok,data:await response.json()};
+   };
+   const runner=(await post('sshme',{action:'list'})).data.runners[0];
+   const grant=(await post('desktop',{action:'list'})).data.active.id;
+   const saved=await post('sshme',{action:'save',runner:{...runner,password:'',clearPassword:false}});
+   if(!saved.ok)throw Error('SSH profile could not be confirmed');
+   return (await post('desktop',{action:'renew',grant})).ok;
+  },id);
+  assert.equal(renewed,true,'confirming the same SSH profile discarded the current share');
+  // The first non-SSHME Work request must not inspect the user's computer.
+  observed=undefined;
+  await page.locator('#prompt').fill('Check the application on the test computer.');
+  await page.locator('#prompt').press('Enter');
+  for(let n=0;n<100&&!observed&&!(await page.locator('#desktop-review').isVisible());n++)await delay(40);
+  assert.equal(prompts,2,'second Work prompt has not started');
+  assert.equal(inspected,1,'Work read the preceding SSHME window');
+  assert.equal(access,null,'the SSHME grant was not retired');
+  assert.match(await page.locator('#desktop-message').innerText(),/项目测试机/);
+  await page.locator('#desktop-decline').click();
+  for(let n=0;n<50&&!observed;n++)await delay(40);
+  assert.equal(observed?.reason,'declined');
+ }else{
+  await page.locator('#desktop-live').click();
+  assert.equal(prompts,1);
+ }
  await page.waitForSelector('#desktop-live[hidden]',{state:'attached'});
- await page.locator('#prompt').fill('/sshme Inspect the selected app');
- await page.locator('#prompt').press('Enter');
- await page.locator('#sshme-platform:enabled').selectOption('windows');
- await page.locator('#sshme-host').fill('fixture.invalid');
- await page.locator('#sshme-username').fill('fixture');
- await page.locator('#sshme-desktop').check();
- await page.locator('#sshme-connect').click();
- await page.locator('#desktop-connect:enabled').click();
- await page.waitForSelector('#desktop-live:not([hidden])');
- assert.equal(matches,1);
- assert.equal(prompts,0);
- assert.equal((await host.desktopStatus('alice',id)).purpose,'sshme');
- for(let i=0;i<80&&starts<3;i++)await delay(100);
- assert.ok(starts>=3);
- host.desktopContext('alice',id).reportToolsReady(true);
- for(let i=0;i<150&&!prompts;i++)await delay(100);
- assert.equal(prompts,1,'SSHME prompt not delivered exactly once');
- assert.match(delivered,/Inspect the selected app/);
- assert.match(delivered,/Shared window \(sshme, view\)/);
- assert.doesNotMatch(delivered,/coffee_desktop.run/);
- await local.handle({action:'delete',id:(await local.list()).runners[0].id});
- assert.equal((await host.desktopStatus('alice',id)).state,'expired');
- assert.equal(host.desktopContext('alice',id),undefined);
+ assert.equal(access,null);
+ assert.deepEqual({starts,stops},{starts:1,stops:0});
  assert.deepEqual(errors,[]);
- console.log('DESKTOP_CHROMIUM_SSHME_OK');
+ console.log('DESKTOP_CHROMIUM_HOST_OK',route);
 }finally{
  connection?.close();await browser?.close();await web?.close();await host.close();
  await rm(root,{recursive:true,force:true});

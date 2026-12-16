@@ -53,25 +53,52 @@ it('keeps stop pending until a receipt arrives and warns on loss of device ackno
  expect(notify).toHaveBeenCalledWith(expect.stringContaining('Ctrl+Alt+F9'));
  expect(node('live').hidden).toBe(true);
 });
-it('routes Pi SSHME only after tool readiness, sends once and never across tasks',async()=>{
+it('keeps SSHME inline, expires the choice and never posts the previous account’s request under another login',async()=>{
  vi.useFakeTimers();
  document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
  HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
  HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'));};
- const calls:any[]=[],ready=vi.fn();
- let id='selected',count=0;
+ const calls:any[]=[];
+ let user='one';
  vi.stubGlobal('fetch',vi.fn(async(_path,init)=>{
   const body=JSON.parse(init.body);calls.push(body);
-  return {ok:true,json:async()=>body.action==='list'?{enabled:true,devices:[{id:'PC',epoch:'e',online:true,maxAccess:'control',name:'Test'}]}:
-    body.action==='renew'?{ready:++count>1}:{id:'lease',access:'view',device:'PC',ready:false}};
+  return {ok:true,json:async()=>({enabled:true,devices:[{id:'PC',epoch:'e',online:true,maxAccess:'control',name:'Test'}]})};
  }));
- const controller=initDesktop({context:()=>({id,user:'one',engine:'pi',idle:true}),onOpen:vi.fn(),notify:vi.fn()});
- await controller.open({purpose:'sshme',runnerId:'runner',onReady:ready});
- node('connect').click();await vi.advanceTimersByTimeAsync(900);
- expect(calls[1]).toMatchObject({action:'connect',purpose:'sshme',runnerId:'runner',epoch:'e',conversationId:id});
- expect(ready).not.toHaveBeenCalled();
- await vi.advanceTimersByTimeAsync(7000);
- expect(ready).toHaveBeenCalledTimes(1);
- id='other';controller.sync();await vi.advanceTimersByTimeAsync(5000);
- expect(calls.at(-1)).toMatchObject({action:'stop',conversationId:'selected'});
+ const controller=initDesktop({context:()=>({id:'selected',user,engine:'pi',idle:false}),onOpen:vi.fn(),notify:vi.fn()});
+ controller.present({id:'initial',purpose:'sshme',until:Date.now()+60000,access:'view'});
+ expect(node('message').textContent).toContain('我的电脑');
+ expect(calls).toEqual([]);
+ node('review').click();await vi.advanceTimersByTimeAsync(1);
+ expect(node('dialog').hasAttribute('open')).toBe(true);
+ await vi.advanceTimersByTimeAsync(60000);
+ expect(node('dialog').hasAttribute('open')).toBe(false);
+ expect(node('request').hidden).toBe(true);
+ controller.present({id:'other',purpose:'sshme',until:Date.now()+60000,access:'view'});
+ user='two';controller.sync();await vi.advanceTimersByTimeAsync(5);
+ expect(node('request').hidden).toBe(true);
+ expect(calls.map(c=>c.action)).toEqual(['list']);
+});
+it('asks explicitly before upgrading the original share, with a clear last-operation status',async()=>{
+ vi.useFakeTimers();
+ document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
+ HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'));};
+ const calls:any[]=[];
+ const request={id:'pending',purpose:'testing',access:'control',upgrade:'prev',until:Date.now()+60000};
+ vi.stubGlobal('fetch',vi.fn(async(_path,init)=>{
+  const body=JSON.parse(init.body);calls.push(body);
+  return {ok:true,json:async()=>body.action==='list'?{enabled:true,devices:[{id:'PC',epoch:'e',online:true,busy:true,maxAccess:'control',name:'Test'}],
+   active:{device:'PC',access:'view',id:'prev',ready:true},request,lastOperation:{status:'effect_unknown',verifiedThrough:2}}:
+   {id:'lease',access:'control',device:'PC',ready:true}};
+ }));
+ const view=initDesktop({context:()=>({id:'work',user:'one',engine:'pi',idle:false}),onOpen:vi.fn(),notify:vi.fn()});
+ view.present(request);
+ node('review').click();await vi.advanceTimersByTimeAsync(1);
+ expect(node('receipt').textContent).toContain('结果未知');
+ expect(node('receipt').textContent).toContain('2');
+ expect((node('devices') as HTMLSelectElement).disabled).toBe(true);
+ expect(node('connect').textContent).toContain('允许操作');
+ expect(calls.map(c=>c.action)).toEqual(['list']);
+ node('connect').click();await vi.advanceTimersByTimeAsync(1);
+ expect(calls[1]).toMatchObject({action:'connect',device:'PC',requestId:'pending',access:'control'});
 });

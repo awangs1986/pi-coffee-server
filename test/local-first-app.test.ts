@@ -317,6 +317,15 @@ describe('Skill menu recovery',()=>{
   expect(allFrames.filter(frame=>frame.type==='agent_command')).toContainEqual(expect.objectContaining({name:'goal',args:'finish this'}));
   expect(allFrames.filter(frame=>frame.type==='prompt')).toHaveLength(0);
  });
+ it('offers remote help without a separate desktop mode or slash command',async()=>{
+  const app=await setup();const socket=await app.select('a');
+  socket.receive({type:'commands',commands:[]});
+  draft('/');await tick();
+  expect(document.querySelector('#slash')?.textContent).toContain('/sshme');
+  expect(document.querySelector('#slash')?.textContent).not.toContain('/desktop');
+  expect(document.querySelector('#sshme-form input[type=checkbox]')).toBeNull();
+  expect(document.querySelector('#desktop-btn')?.textContent).toContain('桌面');
+ });
  it('offers a retry after command discovery fails and then shows refocus without navigating',async()=>{
   const app=await setup();const socket=await app.select('a');
   socket.receive({type:'opened',sessionId:'a',engine:'codex',capabilities:{...capabilities,commands:true},state:{isStreaming:false}});await tick();

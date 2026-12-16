@@ -206,7 +206,14 @@ export class RpcPiSessionFactory implements PiSessionFactory {
   }
 
   async create(options: { sessionId: string; workspaceSessionId?:string; desktop?:DesktopEndpoint; requireExisting?:boolean }): Promise<PiSession> {
-    return this.startWithRecovery(()=>this.createOnce(options));
+    try{
+      const session=await this.startWithRecovery(()=>this.createOnce(options));
+      if(options.desktop?.dispose){
+        const stop=session.stop.bind(session);
+        session.stop=async()=>{options.desktop?.dispose?.();await stop();};
+      }
+      return session;
+    }catch(error){options.desktop?.dispose?.();throw error;}
   }
   private async createOnce(options: { sessionId: string; workspaceSessionId?:string; desktop?:DesktopEndpoint; requireExisting?:boolean }): Promise<PiSession> {
     const args = appendSkillArgs(

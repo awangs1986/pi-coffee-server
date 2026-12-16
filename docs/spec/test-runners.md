@@ -2,7 +2,7 @@
 
 **1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
 
-Server 1.35 · [Desktop Runner routing](desktop-routing.md). Work tasks can choose **关联桌面** on the saved Windows row. Test commands and transfers continue over SSH. GUI calls require a live verified share.
+With [Server 1.36](computer-use-core.md), Codex and Pi automatically target the saved Windows test computer for Work. Window access is requested inline. Commands and transfers continue over SSH. An explicitly confirmed SSHME request takes priority.
 
 Delivery: [Server #14](https://github.com/awangs1986/pi-coffee-server/issues/14); owner correction: [Server #15](https://github.com/awangs1986/pi-coffee-server/issues/15).
 

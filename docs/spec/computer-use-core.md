@@ -1,6 +1,6 @@
 # 内置 Computer Use · Codex 和 Pi
 
-2026-12-16 · Server 1.36 / Windows 助手 0.3.0 开发合同。父单 [#182](https://github.com/awangs1986/pi-coffee-server/issues/182)。本文优先于 [1.35 连接流程](desktop-routing.md) 与旧桌面路线中的入口描述。[实时感知与游戏测试](desktop-realtime.md) 的单窗口、动作核验及本机急停约束继续有效。发布记录与生产启用独立。
+2026-12-16 · Server 1.36 / Windows 助手 0.3.0 评审版合同。父单 [#182](https://github.com/awangs1986/pi-coffee-server/issues/182)。本文优先于 [1.35 连接流程](desktop-routing.md) 与旧桌面路线中的入口描述。[实时感知与游戏测试](desktop-realtime.md) 的单窗口、动作核验及本机急停约束继续有效。发布记录与生产启用独立。
 
 ## 产品结果
 
@@ -22,6 +22,14 @@
 4. 一个批次先绑定操作编号，再派发。设备保留有界回执，Host 只持久化必要索引及结果摘要。断线、Host 重启后，按账号、对话和原设备核对原批次，不恢复输入权。回执不可得明确返回未知。重复编号或过期观察不产生第二次写入。仅送达与应用核验通过分开显示。
 5. 浏览器不决定账号、任务代次或 SSH 端点。只对当前绑定发送状态变化，重新打开时恢复未过期的请求状态。只在需要时读取设备列表。原生历史可能含窗口内容，Coffee 工具展示隐藏原始输入和截图。凭据、屏幕数据、窗口标题、用户正文不得进入回执日志、版本库和工单。
 
+### 目标与工具生命周期
+
+- Web 在 SSHME 准备成功后使用 Host 返回的单次请求编号。编号、账号、任务、配置代次和正文摘要共同匹配。复制文字不能切换目标。重复确认同一连接配置保留授权，修改地址、用户或认证信息后需重新核对。
+- Work 中的 SSHME 授权只适用于已确认的协助请求。后续普通 Work 请求如需使用测试机，先收回个人电脑授权，再核对测试机并提示选择共享窗口。取消不会退回另一台机器。Chat 没有测试机指引。
+- 启用后，Codex 的原生清单由 App Server 核对，Pi 通过扩展报告实际生效的工具。用户可以在 Agent 启动前先分享窗口。进程退出、任务代次改变或权限过期后不再接受原渠道输入。原生客户端自己的审批规则仍然生效，受限配置可能拒绝 MCP。
+- Pi 通过 Handoff 现有的工作结束事件说明一次工具调用已结束。该事件不携带参数或截图，不能证明应用已执行成功。Handoff 生成摘要时不提供桌面操作工具。压缩后与恢复对话时重新核对可用工具。
+- 窗口请求有效期 60 秒。可见页每 5 秒续约，连续 15 秒没有续约则撤权。只读回执最长可查 24 小时，Host 和设备各至多 4096 条，在后续写入时清理过期项。Host 每个任务代次保留最后一批。旧助手不能核对丢失的结果时显示未知，禁止自动重放。
+
 ## 可替换模块
 
 | 模块 | 对外职责 | 变化隔离 |
@@ -41,6 +49,18 @@
 - Codex 和 Pi 各覆盖新旧 Work、SSHME、Chat 授权、无 GUI 的普通请求。核对真实原生工具输入和实际窗口变化。不得将模拟推理、真实 CLI、真实 Windows、真实模型自主选用工具混为一项。
 - 错账号、错目标、超时、取消、降权、首轮重复投递、切换对话、失联与回执不确定均有负例。替换两种采集实现后，用同一操作合同验证撤权与过期引用。
 - Server 从最终提交执行排除专用 MISHU 的完整检查，设备仓独立打包和验证。只发布评审分支与离线包，生产激活另行记录。保留 #195 的 DXGI 直取、产品游戏、跨窗口、浏览器 DOM、有限循环和跨平台待验项。
+
+## 复现入口
+
+[安装与探针参数](../../packages/desktop-runner/README.md) · [Windows 0.3.0 源码](https://github.com/awangs1986/pi-coffee/tree/1caa3cfe5d9a852b793ea9a946a5b3bb1769bc74/packages/desktop-runner)
+
+| 入口 | 可以证明的行为 |
+|---|---|
+| `test/desktop-core.test.ts`、`test/desktop-runner-ui.test.ts` | 授权变更、取消、重新打开、分账号与任务、旧操作防重 |
+| `test/desktop-pi-continuity.test.ts`、`scripts/probe-desktop-discovery.mjs` | 原生工具发现，真实 Pi Handoff、Codex 原生压缩及重新打开，模拟提供方 |
+| `scripts/probe-desktop-web.mjs` | Chromium、Web、Host、WSS 同次继续，SSHME 下一轮切换到 Work，保留草稿 |
+| `scripts/probe-desktop-native.mjs` | 两种 CLI 和三种目标。默认使用 WinForms。显式 `--synthetic` 用 Windows 内存窗体，只验证调用链，不能作为真实窗口验收 |
+| `scripts/probe-desktop-recovery.mjs` | 执行后丢回包、两端重启、原设备只读核对、禁止自动输入 |
 
 ## 工单
 

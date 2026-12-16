@@ -70,6 +70,14 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
   const desktop=endpoint();
   const tools=desktop?desktopTools(desktop.access):[];
   const names=tools.map(tool=>'coffee_desktop_'+tool.name);
+  if(!desktop&&process.env.PI_COFFEE_DESKTOP_ROUTER==='on'){
+    const name='coffee_desktop_status',next='Ask the operator to enable Desktop Runner on the Host. SSH is for commands and files only.';
+    names.push(name);
+    pi.registerTool({name,label:'Desktop Runner · status',description:'Remote desktop access is disabled. '+next,
+      parameters:{type:'object',properties:{},additionalProperties:false} as TSchema,
+      async execute(){return {content:[{type:'text',text:JSON.stringify({state:'disabled',next})}],details:{}};}
+    });
+  }
   if(desktop)for(const tool of tools){
     pi.registerTool({name:'coffee_desktop_'+tool.name,label:'Desktop Runner · '+tool.name,
       description:tool.description,parameters:tool.inputSchema as TSchema,
@@ -78,6 +86,15 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
         return {content:result.content,details:{isError:result.isError}};
       }});
   }
+  // A desktop tool is synchronous. Handoff already tracks active tool calls.
+  // A finished RPC owns no background job, even if the UI effect is unknown.
+  // Only the device receipt can certify the effect. Never send arguments here.
+  const desktopNames=new Set(names);
+  if(desktopNames.size)pi.on('tool_execution_end',event=>{
+    if(desktopNames.has(event.toolName))pi.events.emit('pi-handoff:work',{
+      id:'coffee-desktop:'+randomUUID(),tool:event.toolName,status:'settled'
+    });
+  });
   const accountGuidance=process.env.PI_COFFEE_ACCOUNT_GUIDANCE?.trim();
   let speechInstructions:string|undefined;
   pi.registerCommand('coffee-speech-control',{description:'Host private speech instruction slot',handler:async(args,ctx)=>{
@@ -108,7 +125,7 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
     if(reportOnly)return {block:true,reason:'Host report-only run: tools and new execution are forbidden'};
     if((desktop||process.env.PI_COFFEE_DESKTOP_ROUTER==='on')&&['computer_use','computer','computer_use_preview'].includes(event.toolName))
       return {block:true,reason:desktop?'Use coffee_desktop_inspect for the shared window. Never repeat an uncertain input.':
-        'Remote GUI needs Desktop Runner. Ask the user to connect /desktop or link the selected test computer.'};
+        'For remote GUI use coffee_desktop_inspect when available. Otherwise check Desktop Runner in device settings.'};
   });
   if(process.env.PI_COFFEE_MISHU_TOKEN)pi.registerCommand('mishu-report',{description:'整理已登记任务的结果并可靠记录汇报',handler:async(args,ctx)=>{
     try{
