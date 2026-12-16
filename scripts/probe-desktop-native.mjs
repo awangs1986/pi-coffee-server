@@ -173,5 +173,8 @@ try{
  throw failure??e;
 }finally{
  child?.stdin.end('close\n');await browser?.close();await web?.close();await host.close();await factory.close?.();
- provider.closeAllConnections();provider.close();await rm(root,{recursive:true,force:true});
+ provider.closeAllConnections();provider.close();
+ // A late filesystem notification can leave an empty directory during teardown.
+ // Retry only disposal of this private fixture, never an Agent or desktop call.
+ await rm(root,{recursive:true,force:true,maxRetries:3,retryDelay:80});
 }

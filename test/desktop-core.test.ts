@@ -220,3 +220,22 @@ it('never substitutes an unverified standalone window for the current remote tas
  expect((await api('list')).data.active).toBeNull();
  expect(calls).toEqual([]);
 });
+
+it('cancels a pending upgrade immediately when the user stops the matching view grant',async()=>{
+ const rig=await setup(),{host,api}=rig;
+ const {select,calls}=await share(rig);
+ const agent=(await host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(true);
+ const view=await api('connect',{...select,access:'view'});
+ const pending=desktopRequest(agent,'inspect',{requestControl:true}).catch(()=>({status:'failed'}));
+ try{
+  await expect.poll(async()=>(await api('list')).data.request?.upgrade).toBe(view.data.id);
+  expect((await api('stop',{grant:'old'})).data.confirmed).toBe(false);
+  const requestId=(await api('list')).data.request.id;
+  expect((await api('stop',{grant:view.data.id})).data.confirmed).toBe(true);
+  expect((await api('list')).data.request).toBeFalsy();
+  expect(await pending).toMatchObject({status:'refused',reason:'cancelled'});
+  expect((await api('connect',{...select,requestId,access:'control'})).status).toBe(409);
+  expect(calls).toEqual([]);
+ }finally{agent.dispose();await pending;}
+});

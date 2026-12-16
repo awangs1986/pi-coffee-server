@@ -206,7 +206,7 @@ export class DesktopBridge {
         const lease=[...this.grants.values()].find(g=>g.link===link&&g.id===m.grant);
         if(!lease)return;
         if(m.type==='granted'){lease.accept?.(true);return;}
-        if(m.type==='stopped'){void this.revoke(lease,true);return;}
+        if(m.type==='stopped'){void this.revoke(lease,'device');return;}
         if(m.type!=='result'||!lease.pending||m.id!==lease.pending.id)return;
         if(!validText(m.result?.status,48))throw Error();
         delete m.result.image;
@@ -223,13 +223,16 @@ export class DesktopBridge {
     for(const g of this.grants.values())if(g.link===link)this.revoke(g);
     link.ws.terminate();
   }
-  private async revoke(g:Lease,alreadyStopped=false):Promise<boolean>{
+  private async revoke(g:Lease,reason:'stop'|'device'|'upgrade'='stop'):Promise<boolean>{
     if(this.grants.get(key(g.scope,g.task))!==g)return false;
     this.grants.delete(key(g.scope,g.task));
+    // Only the explicit exchange of this very lease can keep its upgrade alive.
+    const choice=this.agents.get(g.scope,g.task)?.pending;
+    if(choice?.public.upgrade===g.id&&reason!=='upgrade')choice.finish({reason:'cancelled'});
     g.accept?.(false);
     g.pending?.done({status:'effect_unknown',reason:'desktop_stopped'});
     const link=g.link;
-    if(alreadyStopped)return true;
+    if(reason==='device')return true;
     if(this.links.get(link.device.id)!==link||link.ws.readyState!==WebSocket.OPEN)return false;
     // Invalidate the credential synchronously. Do not hand the window to a
     // second task while the companion is still cancelling the first one.
@@ -446,7 +449,10 @@ export class DesktopBridge {
     if(pending?.upgrade){
       if(!g||g.id!==pending.upgrade||g.link!==link||g.access!=='view'||g.pending||g.dispatching||
          body.access!=='control'||g.expires<=Date.now()||!await g.current())throw Error('请确认原窗口仍在共享且允许操作');
-      if(!await this.revoke(g))throw Error('等待原窗口停止超时');
+      if(!await this.revoke(g,'upgrade')){
+        if(agent?.pending?.public===pending)agent.pending.finish({reason:'cancelled'});
+        throw Error('等待原窗口停止超时');
+      }
       const taskCurrent=current;
       current=async()=>await taskCurrent()&&await g.current();
     }else if(purpose!=='standalone'){

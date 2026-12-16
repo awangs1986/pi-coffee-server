@@ -172,5 +172,7 @@ try{
  console.log('DESKTOP_CHROMIUM_HOST_OK',route);
 }finally{
  connection?.close();await browser?.close();await web?.close();await host.close();
- await rm(root,{recursive:true,force:true});
+ // A late filesystem notification can leave an empty directory during teardown.
+ // Retry only disposal of this private fixture, never an Agent or desktop call.
+ await rm(root,{recursive:true,force:true,maxRetries:3,retryDelay:80});
 }
