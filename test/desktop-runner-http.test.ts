@@ -23,7 +23,7 @@ it('pairs only from the scoped web route, never exposes credentials to other use
  await web.start();cleanup.push(()=>web.close());
  const url='http://127.0.0.1:'+web.address().port;
  const release=await (await fetch(url+'/api/release')).json();
- expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.2.1',effectiveVersion:'0.2.1'});
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.3.0',effectiveVersion:'0.3.0'});
  expect(JSON.stringify(release.hostPlugins)).not.toContain(root);
  const call=(action:string,origin=url)=>fetch(url+'/api/desktop',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action})});
  expect((await call('pair','http://other.invalid')).status).toBe(403);
@@ -49,7 +49,7 @@ it('ships in the ordinary Host with the desktop listener disabled',async()=>{
  await web.start();cleanup.push(()=>web.close());
  const url='http://127.0.0.1:'+web.address().port;
  const release=await (await fetch(url+'/api/release')).json();
- expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.2.1'});
+ expect(release.hostPlugins).toContainEqual({name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.3.0'});
  const result=await fetch(url+'/api/desktop',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:'{"action":"pair"}'});
  expect(await result.json()).toEqual({enabled:false,devices:[]});
 });

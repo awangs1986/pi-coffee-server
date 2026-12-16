@@ -1,5 +1,7 @@
 # Desktop Runner 统一桌面操作
 
+**1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
+
 Server 1.35 / Windows 助手 0.2.1 候选 · [设备合同](desktop-runner.md) · [实时操作](desktop-realtime.md) · [SSHME](sshme.md) · [测试机](test-runners.md) · [路线 #182](https://github.com/awangs1986/pi-coffee-server/issues/182)
 
 PI Coffee 管理的桌面观察、截图、点击和操作统一交给 Desktop Runner。Host 选择授权，设备助手在用户分享的窗口内执行。SSH 保留命令、构建、测试和传输。没有额外推理服务，未增加 Windows 入站监听。Host 内网监听默认关闭。

@@ -42,7 +42,7 @@ it('does not accept a device selector or expose another task through Codex dynam
  expect(JSON.stringify(await discoverDesktop(p,'a',lookup))).not.toContain('never');
  expect(lookup).toHaveBeenCalledOnce();
 });
-it('publishes the actual granted Pi tool table in Work and zero-system Chat',async()=>{
+it.each(['session','legacy','disabled'])('publishes the %s Pi tool table in Work and zero-system Chat',async profile=>{
  const root=await mkdtemp(join(tmpdir(),'coffee-pi-remote-'));
  const agent=join(root,'agent');await mkdir(agent);
  const requests:any[]=[],reports:any[]=[];
@@ -63,13 +63,16 @@ it('publishes the actual granted Pi tool table in Work and zero-system Chat',asy
   for(const mode of ['work','chat']){
    const factory=new RpcPiSessionFactory({cwd:root,agentDir:agent,provider:'fixture',model:'fixture',sessionDir:join(root,mode),
     args:['--offline','--no-skills','--no-extensions'],extensions:resolveHostPiExtensions({PI_COFFEE_SUBAGENTS:'off',PI_COFFEE_WEB:'off',PI_COFFEE_LSP:'off',PI_COFFEE_HANDOFF:'off'}),
-    env:{PI_OFFLINE:'1',PI_COFFEE_INITIAL_MODE:mode}});
-   const session=await factory.create({sessionId:randomUUID(),desktop:{url:url+'/desktop',token:'fixture-only-grant',access:mode==='work'?'control':'view'}});
+    env:{PI_OFFLINE:'1',PI_COFFEE_INITIAL_MODE:mode,PI_COFFEE_DESKTOP_ROUTER:'on'}});
+   const session=await factory.create({sessionId:randomUUID(),desktop:profile==='disabled'?undefined:{url:url+'/desktop',token:'fixture-only-grant',access:profile==='session'?'session':mode==='work'?'control':'view'}});
    try{
     await session.prompt('Check the app.');
     await expect.poll(()=>requests.length,{timeout:10000}).toBe(mode==='work'?1:2);
-    const request=requests.at(-1),names=mode==='work'?['inspect','run']:['inspect'];
-    expect(reports.at(-1)).toEqual({tool:'registered',args:names});
+    const request=requests.at(-1),names=profile==='disabled'?['status']:profile==='session'?['inspect','run','status']:mode==='work'?['inspect','run']:['inspect'];
+    if(profile==='disabled'){
+     expect(reports).toEqual([]);
+     expect(request.tools.find((t:any)=>t.function.name==='coffee_desktop_status')?.function.description).toContain('disabled');
+    }else expect(reports.at(-1)).toEqual({tool:'registered',args:names});
     expect(request.tools.map((t:any)=>t.function.name).filter((n:string)=>n.startsWith('coffee_desktop_')).sort()).toEqual(names.map(n=>'coffee_desktop_'+n));
     expect(JSON.stringify(request)).not.toContain('fixture-only-grant');
     if(mode==='chat')expect(request.messages.filter((m:any)=>['system','developer'].includes(m.role))).toEqual([]);

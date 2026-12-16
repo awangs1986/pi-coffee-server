@@ -1,8 +1,10 @@
 # Desktop Runner：远程连接，目标机批量执行
 
-2026-12-16 · Server 1.35 / 设备助手 0.2.1 源码候选。**内置但默认不监听，启用和部署是独立操作。** [安装、指纹核对和停止](../../packages/desktop-runner/README.md) · [设备包](https://github.com/awangs1986/pi-coffee/tree/main/packages/desktop-runner) · [调研](../research/desktop-runner-20261215.md)。
+**1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
 
-## 0. 当前交付范围
+2026-12-16 · Server 1.35 / 设备助手 0.2.1 源码候选。**内置但默认不监听，启用和部署是独立操作。** [安装、指纹核对和停止](../../packages/desktop-runner/README.md) · [设备包](https://github.com/awangs1986/pi-coffee/tree/codex/desktop-router/packages/desktop-runner) · [调研](../research/desktop-runner-20261215.md)。
+
+## 0. 1.35 历史基线
 
 浏览器 1.34 与旧 Host 共存时，只有当前账号的版本接口确认桌面插件已选用，才展示旧版桌面连接命令。缺失或停用时保留输入草稿，不发送给模型。此项不启用设备监听。
 

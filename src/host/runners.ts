@@ -29,8 +29,25 @@ export class RunnerManager {
  private writes:Promise<unknown>=Promise.resolve();
  private testing=false;
  private changes=0;
- private prepared?:{id:string;length:number;digest:string;until:number;target:string;desktop:boolean;generation:number};
+ private prepared?:{id:string;length:number;digest:string;until:number;target:string;generation:number};
  private revision(row:Runner|undefined){return createHash('sha256').update(JSON.stringify(row??null)).digest('hex');}
+ private target(row:Runner){
+  const revision=this.revision(row),generation=this.changes;
+  return {purpose:this.purpose,revision,windows:row.platform==='windows',match:async(marker:string)=>{
+   const selected=await this.serial(async()=>(await this.rows()).find(r=>r.id===row.id));
+   if(this.changes!==generation||this.revision(selected)!==revision)throw Error('远程连接已改变，请重新确认');
+   const current=await this.matchDesktop(row.id,marker);
+   if(this.changes!==generation)throw Error('远程连接已改变，请重新确认');
+   return current;
+  }};
+ }
+ async desktopTarget(){
+  return this.serial(async()=>{
+   const rows=await this.rows();
+   if(rows.length>1)throw Error('请先确认唯一的测试机');
+   return rows[0]?this.target(rows[0]):undefined;
+  });
+ }
  async matchDesktop(id:string,marker:string){
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(marker))throw Error('无效的桌面关联');
   const target=async()=>this.serial(async()=>(await this.rows()).find(r=>r.id===id));
@@ -45,23 +62,17 @@ export class RunnerManager {
  }
  async assistance(id:string,text:string,requestId?:string){
   const manager=this.conversations.get(id),prepared=manager?.prepared;
-  const tagged=requestId?.startsWith('web-sshme-');
+  if(!requestId?.startsWith('web-sshme-'))return;
   const expired=()=>Error('协助请求已过期或目标已变，请重新确认 /sshme');
-  if(!manager||!prepared||tagged&&prepared.id!==requestId){
-   if(tagged)throw expired();
-   return;
-  }
+  if(!manager||!prepared||prepared.id!==requestId)throw expired();
   // Only the attachment manifest may follow the exact Host-prepared prompt.
   const suffix=text.slice(prepared.length);
   if((suffix&&!suffix.startsWith('\n\n[已上传到工作目录的文件]\n'))||
-     prepared.digest!==createHash('sha256').update(text.slice(0,prepared.length)).digest('hex')){
-   if(tagged)throw expired();
-   return;
-  }
+     prepared.digest!==createHash('sha256').update(text.slice(0,prepared.length)).digest('hex'))throw expired();
   const row=await manager.serial(async()=>(await manager.rows())[0]);
   if(manager.prepared!==prepared||prepared.generation!==manager.changes||prepared.until<Date.now()||manager.revision(row)!==prepared.target)throw expired();
-  if(tagged)manager.prepared=undefined;
-  return {desktop:prepared.desktop};
+  manager.prepared=undefined;
+  return {target:manager.target(row)};
  }
  private cliRefreshed=false;
  private readonly conversations=new Map<string,RunnerManager>();
@@ -124,7 +135,7 @@ export class RunnerManager {
    const execution=row.platform==='windows'?`Use PowerShell for Windows; WSL is optional and was ${tested.wslReady?'available':'not ready'} during the connection test.`:`Use this ${platform} computer's native POSIX shell through SSH; omit the CLI --env option.`;
    const prompt=`Remote assistance request: ${input.request.trim()}\n\n[SSHME remote assistance]\nThe target is the Web user's ${platform} computer, not your Linux Host. The user confirmed this SSH target: ${target}.\n${pointer}\nRead that configuration and use its CLI with this runner ID; verify the saved endpoint still matches the confirmed target before each operation, and ask the user if it changed. Perform this request on that remote computer, not on the Host. ${execution} Keep passwords out of messages and command arguments. The user authorized the requested assistance, not unrelated changes.`;
    const requestId='web-sshme-'+randomUUID();
-   this.prepared={id:requestId,length:prompt.length,generation:this.changes,digest:createHash('sha256').update(prompt).digest('hex'),until:Date.now()+600000,target:this.revision(row),desktop:input.desktop===true};
+   this.prepared={id:requestId,length:prompt.length,generation:this.changes,digest:createHash('sha256').update(prompt).digest('hex'),until:Date.now()+600000,target:this.revision(row)};
    return {prompt,requestId,message:tested.message};
   }
   if(input.action==='test'){
@@ -165,7 +176,8 @@ export class RunnerManager {
    const row:Runner={id,...value,...(credentialFile?{credentialFile}:{})};
    try{
     if(replacement)await this.atomic(replacement,String(r.password));
-    await this.persist([...rows.filter(item=>item.id!==id),row]);this.changes++;
+    await this.persist([...rows.filter(item=>item.id!==id),row]);
+    if(this.revision(row)!==this.revision(existing))this.changes++;
    }catch(error){if(replacement)await rm(replacement,{force:true});throw error;}
    if(existing?.credentialFile&&existing.credentialFile!==credentialFile)await rm(existing.credentialFile,{force:true});
    return {runner:view(row)};

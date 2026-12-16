@@ -1,10 +1,8 @@
+import type {DesktopEndpoint} from '../desktop/client.js';
 import type { CodexAppServer, Obj } from './rpc.js';
 import {setTimeout as pause} from 'node:timers/promises';
 
-export interface DesktopLaunch {
-  url:string;
-  token:string;
-  access:'view'|'control';
+export interface DesktopLaunch extends DesktopEndpoint {
   reportToolsReady:(ready:boolean)=>void;
 }
 
@@ -20,7 +18,7 @@ export async function desktopToolsReady(server:Pick<CodexAppServer,'request'>,th
       if(row?.toolsError)return false;
       if(row?.tools&&typeof row.tools==='object'){
         const tools=Object.keys(row.tools).sort();
-        if(tools.length)return tools.join(',')===(access==='control'?'inspect,run':'inspect');
+        if(tools.length)return tools.join(',')===(access==='session'?'inspect,run,status':access==='control'?'inspect,run':'inspect');
       }
     }catch{return false;}
     await pause(Math.min(wait,Math.max(1,end-performance.now())));
@@ -44,7 +42,7 @@ export async function discoverDesktop(params:Obj,threadId:string,status?:Desktop
     const {state,purpose}=await status();
     const next=state==='control'?'inspect before run, verify the result':state==='view'?'inspect only':
       state==='preparing'?'wait for tools':state==='disabled'?'ask operator to enable Desktop Runner':
-      'ask user to connect /desktop or link via test settings or /sshme';
+      'use coffee_desktop.inspect to request the selected window in this conversation';
     return {success:true,contentItems:[{type:'inputText',text:JSON.stringify({state,purpose,next})}]};
   }catch{return invalid;}
 }

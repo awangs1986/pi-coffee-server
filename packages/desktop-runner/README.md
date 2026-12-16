@@ -1,7 +1,7 @@
-# Desktop Runner 0.2.1 (built in)
+# Desktop Runner 0.3.0 (built in)
 
-See [routing](../../docs/spec/desktop-routing.md) for SSHME, Work test computers and native agent support.
-Use Windows companion 0.2.1 for the [realtime controls](../../docs/spec/desktop-realtime.md).
+See [built-in computer use](../../docs/spec/computer-use-core.md) for SSHME, Work test computers and native agent support.
+Use Windows companion 0.3.0 for the [realtime controls](../../docs/spec/desktop-realtime.md).
 The existing v2 pairing is retained. Older v2 devices only implement the original commands. Discard the unmerged 0.1.0 preview, install into a fresh folder and pair again.
 
 The Host includes this bridge; no Pi extension, MISHU, reverse proxy or second
@@ -37,18 +37,28 @@ and initialize a new empty directory. All clients must re-pair.
 
 ## User setup
 
-1. On Windows, install the [device package](https://github.com/awangs1986/pi-coffee/tree/main/packages/desktop-runner).
+1. On Windows, install the [device package](https://github.com/awangs1986/pi-coffee/tree/780590c9eec531fb8e7785a2c91518c282db1765/packages/desktop-runner).
 2. PI Coffee → **桌面设备 → 生成配对码**. Run `coffee-desktop pair` on the
    target and enter the WSS address, verified fingerprint, and one-time code.
 3. Run `coffee-desktop` and select the window. Control needs explicit
    permission in the local picker as well as the browser.
-4. In an idle Coffee task type `/desktop`, choose the current device and
-   access, then connect. Keep the tab visible. Only the idle task's native
-   process is recycled. Wait for **桌面查看** or **桌面操作**. The badge
-   remains in preparation until the adapter reports the requested tool inventory.
-5. Try “读取共享窗口里可用的控件，不要点击” first. Prefer inspect
-   without images, then a single run using the latest view and explicit
-   waits/checks. Use the top-bar stop button or Ctrl+Alt+F9 in Windows.
+4. Tell Codex or Pi what to check. For example, ask it to list the
+   controls in a shared window without clicking. Use `/sshme` for your own
+   computer. Work tests use the configured test PC. The Host checks the
+   Windows profile of the target. A standalone Chat can use a shared window
+   without a test computer. Ordinary file transfers and SSH commands need no
+   window, extra command or screenshot.
+5. When prompted above the composer, choose the window within 60 seconds.
+   **仅查看** is the default. Choose **允许操作** only if needed. Approval
+   resumes the waiting inspection without resending the task. A later
+   upgrade requires confirmation and a new inspection. Existing valid
+   grants are reused. If Codex's own policy blocks an MCP operation, the
+   Host cannot grant it on behalf of Codex.
+6. Keep the tab visible. Use the stop badge or Ctrl+Alt+F9 in Windows.
+   A hidden page, task switch or loss of renewals ends control. On reconnect
+   open **桌面设备** or request a status check. A lost operation is matched
+   only against the original device and task generation. An unknown effect
+   requires inspecting the application before deciding what to do.
 
 The Host plugin list shows the bundled version and actual listener state.
 The native model can see requested screenshots, OCR and field values. The Web
@@ -59,7 +69,7 @@ acknowledgement is reported separately. Stop does not undo submitted input.
 ## Verification without a model
 
 Build Server, install the companion dependencies in a separate checkout and
-pass the companion package directory to both probes. Set COFFEE_NATIVE_PROBE
+pass the companion package directory to the device probes. Set COFFEE_NATIVE_PROBE
 to an absolute Codex executable to additionally check app-server tool discovery
 and invocation in a temporary profile. They use synthetic controls, no account
 or model turn. Native Windows verification is a separate foreground fixture.
@@ -67,6 +77,9 @@ or model turn. Native Windows verification is a separate foreground fixture.
 ```sh
 node scripts/probe-desktop-runner.mjs /path/to/pi-coffee/packages/desktop-runner
 node scripts/probe-desktop-web.mjs /path/to/pi-coffee/packages/desktop-runner
+node scripts/probe-desktop-web.mjs /path/to/pi-coffee/packages/desktop-runner testing
+node scripts/probe-desktop-web.mjs /path/to/pi-coffee/packages/desktop-runner sshme
+node scripts/probe-desktop-recovery.mjs /path/to/pi-coffee/packages/desktop-runner
 node scripts/probe-desktop-discovery.mjs /path/to/codex
 ```
 
@@ -74,3 +87,18 @@ Set `COFFEE_DESKTOP_MEASURE=1` for 30 paired warm measurements of a
 six-step synthetic update. The output arrays give p50 and p95 milliseconds
 for direct device invocation, the loopback MCP path and their paired delta.
 These figures exclude the model, a physical LAN and real UI Automation.
+
+### Native CLI and Windows probe
+
+From a disposable WSL checkout with the built Server, set `COFFEE_NATIVE_PROBE`
+and `BROWSER_EXECUTABLE` to the Codex and Chromium executables. Set
+`COFFEE_WINDOWS_NODE` to the mounted Windows Node executable and
+`COFFEE_WINDOWS_FIXTURE_DIR` to a Windows copy of the companion source tree
+including its tests and dependencies. Use an isolated private WSL address for
+`COFFEE_DESKTOP_TEST_IP`. Run `node scripts/probe-desktop-native.mjs codex testing`.
+Choose `pi` or `codex` and `standalone`, `testing` or `sshme`. This uses a
+loopback model fixture and a constrained SSH fixture. Windows checks its own
+profile marker. Interactive runs require a visible WinForms window. Passing
+`--synthetic` explicitly replaces only that window and its driver with a
+memory form. This does not qualify Windows UI Automation, graphics capture,
+a product application or autonomous model tool selection.
