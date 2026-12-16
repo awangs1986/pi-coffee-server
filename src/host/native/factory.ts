@@ -127,7 +127,7 @@ export class NativeAgentFactory implements AgentSessionFactory {
     if(this.options.codexSessionOptions){const configured=this.options.codexSessionOptions(id,cwd,onBound,environment,preparation);
       const routed=!!interactiveTaskId&&!preparation&&!!this.options.desktopStatusForTask;
       const work=routed&&(await this.options.workspaces.lookup(interactiveTaskId!))?.workspaceKind==='project';
-      return new BuiltinCodexFactory({...configured,cwd,desktopRouter:routed,
+      return new BuiltinCodexFactory({...configured,cwd,
       desktopStatus:work?()=>this.options.desktopStatusForTask!(interactiveTaskId!):undefined,
       desktopContext:interactiveTaskId&&!preparation&&this.options.desktopForTask?()=>this.options.desktopForTask!(interactiveTaskId):undefined,
       onBound:async(_id,value)=>onBound(value),envForSession:environment,preparation,nativeCustody:this.options.commandCustody});}

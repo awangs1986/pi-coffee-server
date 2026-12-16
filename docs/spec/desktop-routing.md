@@ -26,11 +26,21 @@ PI Coffee 管理的桌面观察、截图、点击和操作统一交给 Desktop R
 
 ## 原生接入边界
 
-- Codex 的 Coffee 交互进程通过启动配置关闭内建 computer_use。新 Work 线程用 [App Server 动态工具](https://developers.openai.com/codex/app-server/) 注册 coffee_remote_status，通过 item/tool/call 向 Host 查询。该入口不接收目标参数，不发出操作。动态声明随原生线程保存，旧线程不能依赖恢复时补注册。已授权新旧线程都通过 coffee_desktop MCP 执行，Host 校验当前线程的 inspect 或 inspect、run 精确清单。原生摘要、Fork 准备和目录发现不接收授权。
-- Pi 用原生扩展注册 coffee_desktop_inspect 和可选的 coffee_desktop_run，复用相同参数和 Host 接口。已授权的 Chat 仍保留零系统提示。Work 或已连接的 Pi 在 tool_call 阶段拒绝另一个已知 computer、computer_use 或 computer_use_preview 请求并给出入口。
+- Codex 仅在启动时获得任务专属 Coffee 通道后关闭内建 computer_use。没有通道时保留原生配置，不强制开启。新 Work 线程用 [App Server 动态工具](https://developers.openai.com/codex/app-server/) 注册 coffee_remote_status，通过 item/tool/call 向 Host 查询。该入口不接收目标参数，不发出操作。动态声明随原生线程保存，旧线程不能依赖恢复时补注册。已授权新旧线程都通过 coffee_desktop MCP 执行，Host 按权限校验当前线程的工具清单。会话通道要求 inspect、run、status，只读租约要求 inspect，控制租约要求 inspect、run。原生摘要、Fork 准备和目录发现不接收授权。
+- Pi 用原生扩展注册 coffee_desktop_inspect 和可选的 coffee_desktop_run，复用相同参数和 Host 接口。已授权的 Chat 仍保留零系统提示。Pi 只有收到桌面通道配置时才在 tool_call 阶段拒绝另一个已知 computer、computer_use 或 computer_use_preview 请求并给出入口。
 - Claude 和 ACP 适配器在交互启动或恢复时提供相同 stdio MCP。Claude 继承本地环境。ACP 在本机 stdio 的会话配置里指定 MCP 子进程环境，不把授权写进命令行和消息。ACP 无法证明后台写入已停止，连接时保留进程，重载原会话并忽略重复的历史投影。客户端必须能继承环境并请求工具清单，未取得清单时不自动投递。此回执只证明服务端已响应清单请求，弱于 Codex 的原生线程核验。第三方 CLI 的其他内置工具、用户脚本及任意 shell 不受统一拦截。不检查 shell 关键词。
 - 设备未配对、离线、未连接、准备中、仅查看、允许操作、过期分别处理。发现接口只给状态、用途和下一步，返回内容不含设备清单、窗口正文和凭据。窗口内容为数据。只有控件检查或应用状态回读能确认结果，单纯送达不能当作成功。
 
 ## 验收
 
 远程执行 Server 检查，另运行 scripts/probe-desktop-discovery.mjs 并传入真实 Codex 可执行路径。该脚本使用回环模拟提供方，验证原生声明、回调和下一次推理的结果。scripts/probe-desktop-runner.mjs 和 scripts/probe-desktop-web.mjs 使用同版本助手，分别核对工具执行与浏览器连接。SSHME 浏览器夹具使用合成 SSH 通道，另在 Windows 核对标记的创建、可见性和清除。正式启用前仍应分别验证现场双机误选、完整 SSH 到真实窗口、其他 CLI 版本的清单继承，以及无工具名提示时模型自主选择。生产启用独立记录。
+
+## 桌面接管与名称对照
+
+- 路由发现、工具注册、设备在线、窗口授权和操作回执分别判断。未收到通道时不得仅凭状态回调屏蔽原生工具。保留原生配置不代表授权访问任何远程设备。
+- 通道已经指定但清单不完整、超时或报错时，Host 返回 tools_unavailable，停止该通道的窗口操作。提示重新连接 CLI 并检查 Desktop Runner，禁止自动切换设备或重试输入。新清单通过后重新检查设备、用户、任务、目标和授权。
+- Codex 延迟加载时可能只展示 MCP 命名空间和初始化摘要。保持 coffee_desktop，摘要说明 remote computer use、GUI、截图和权限对应的工具。不得假定模型已看到工具详情。
+- 构建后在测试机运行 `node scripts/probe-desktop-name.mjs <codex路径>`。隔离配置，固定同一 MCP、任务、模型标识与描述，只比较注册名。模拟推理必须能读取两个摘要，并经两条命名空间分别取回随机值。只允许模拟窗口的只读请求。
+- 真实模型单次验收使用同一命令追加 `read coffee_desktop <模型>` 或 `read computer_use <模型>`，负对照将 read 换为 negative。每次只执行一项。要求测试环境已有许可的 API 配置。不得复制生产凭据。未授权批次不得循环或并行执行。
+- read 只给自然语言目标，不指定工具或步骤。必须经 inspect 获得仅存在于内存窗口中的随机值，严格匹配最终回答，且没有输入操作。negative 只计算算术，要求零桌面调用。退出码 0 表示通过，1 表示未满足断言，2 表示环境阻塞。记录模型、首项操作、调用序列和耗时。单次结果只证明可行性。
+- 真机验收另行在有人值守的测试窗中进行。先用 Codex Work，再用 Pi SSHME，然后覆盖 Chat 和两位用户各自的授权。随机化窗口里的目标值，只描述业务目标。由测试应用独立核验字段和提交次数。拒绝授权、停止、切换目标后均须零旧窗口输入，不得通过 SSH 代替 GUI。无真机回读不得宣称默认替代已完成。

@@ -41,6 +41,7 @@ export async function discoverDesktop(params:Obj,threadId:string,status?:Desktop
   try{
     const {state,purpose}=await status();
     const next=state==='control'?'inspect before run, verify the result':state==='view'?'inspect only':
+      state==='tools_unavailable'?'Desktop tool inventory failed. Reconnect the CLI and check Desktop Runner. Do not switch targets or replay input.':
       state==='preparing'?'wait for tools':state==='disabled'?'ask operator to enable Desktop Runner':
       'use coffee_desktop.inspect to request the selected window in this conversation';
     return {success:true,contentItems:[{type:'inputText',text:JSON.stringify({state,purpose,next})}]};

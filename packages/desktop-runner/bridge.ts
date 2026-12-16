@@ -358,6 +358,7 @@ export class DesktopBridge {
     if(lease)this.revoke(lease);
   }
   async status(scope:string,task:string){
+    if(this.agents.get(scope,task)?.inventoryFailed)return {state:'tools_unavailable'} as const;
     const g=this.grants.get(key(scope,task));
     if(g){
       if(g.expires<=Date.now()||!await g.current().catch(()=>false)||this.grants.get(key(scope,task))!==g){

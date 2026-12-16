@@ -6,7 +6,7 @@ export type WindowRequest={id:string;upgrade?:string;purpose:Purpose;access:'vie
 type Decision={grant?:string;reason?:string};
 export type Identity={changed?:(request:WindowRequest|null)=>void;scope:string;task:string;engine:'codex'|'pi';generation:string;current:()=>Promise<boolean>};
 export type Target={purpose:'testing'|'sshme';revision:string;windows:boolean;match:(marker:string)=>Promise<()=>Promise<boolean>>};
-export type Channel=Identity & {target?:Target;token:string;ready:boolean;pending?:{public:WindowRequest;finish:(decision:Decision)=>void}};
+export type Channel=Identity & {target?:Target;token:string;ready:boolean;inventoryFailed?:boolean;pending?:{public:WindowRequest;finish:(decision:Decision)=>void}};
 export const taskKey=(scope:string,task:string)=>JSON.stringify([scope,task]);
 
 /** An Agent channel can ask for a window. It has no device grant of its own. */
@@ -29,6 +29,7 @@ export class AgentChannels {
   }
   report(channel:Channel,ok:boolean){
     if(this.tokens.get(channel.token)!==channel)return;
+    channel.inventoryFailed=!ok;
     channel.ready=ok;
     if(ok)this.registered(channel);
     else this.withdrawn(channel);

@@ -123,7 +123,7 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
   // independent of declarations, Harness activation, or a model-supplied name.
   pi.on('tool_call',event=>{
     if(reportOnly)return {block:true,reason:'Host report-only run: tools and new execution are forbidden'};
-    if((desktop||process.env.PI_COFFEE_DESKTOP_ROUTER==='on')&&['computer_use','computer','computer_use_preview'].includes(event.toolName))
+    if((desktop||process.env.COFFEE_DESKTOP_URL||process.env.COFFEE_DESKTOP_TOKEN)&&['computer_use','computer','computer_use_preview'].includes(event.toolName))
       return {block:true,reason:desktop?'Use coffee_desktop_inspect for the shared window. Never repeat an uncertain input.':
         'For remote GUI use coffee_desktop_inspect when available. Otherwise check Desktop Runner in device settings.'};
   });

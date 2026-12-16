@@ -89,7 +89,6 @@ export const CODEX_QUESTION_INSTRUCTION = 'In this Web client, ask choices with 
   args?: string[];
   env?: Record<string, string>;
   envForSession?:()=>Promise<Record<string,string>>;
-  desktopRouter?:boolean;
   desktopStatus?:DesktopStatus;
   desktopContext?:()=>Promise<DesktopLaunch|undefined>;
   mishuContext?:()=>Promise<MishuSourceContext|undefined>;
@@ -203,8 +202,9 @@ export class CodexSessionFactory implements PiSessionFactory {
     delete env.COFFEE_DESKTOP_URL;
     delete env.COFFEE_DESKTOP_TOKEN;
     delete env.COFFEE_DESKTOP_ACCESS;
-    if(this.options.desktopRouter||desktop)args.push('-c','features.computer_use=false');
     if(desktop){
+      // Reserve this target even if the subsequent inventory fails. Never fail over input.
+      args.push('-c','features.computer_use=false');
       const entry=fileURLToPath(new URL('../../packages/desktop-runner/mcp.js',import.meta.url));
       Object.assign(env,{COFFEE_DESKTOP_URL:desktop.url,COFFEE_DESKTOP_TOKEN:desktop.token,COFFEE_DESKTOP_ACCESS:desktop.access});
       if(desktop.access==='session')args.push('-c','mcp_servers.coffee_desktop.tool_timeout_sec=100');

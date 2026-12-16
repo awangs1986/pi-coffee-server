@@ -46,7 +46,7 @@ const tool='coffee_remote_status';
  let launch;
  const createFactory=(resume=false)=>new CodexSessionFactory({cwd:root,
   desktopContext:async()=>launch=bridge.openAgent({scope:'a',task:'test',engine:'codex',generation:'one',current:async()=>true}),codexHome:join(root,'codex'),cliPath:process.argv[2]??'codex',sandbox:'read-only',approvalPolicy:'never',
-  desktopRouter:true,desktopStatus:resume?undefined:async()=>{lookups++;return {state:'view',purpose:'testing'};},
+  desktopStatus:resume?undefined:async()=>{lookups++;return {state:'view',purpose:'testing'};},
   args:Object.entries(config).flatMap(([key,value])=>['-c',`${key}=${JSON.stringify(value)}`])});
  let factory=createFactory();
  const waitFor=async predicate=>{

@@ -239,3 +239,14 @@ it('cancels a pending upgrade immediately when the user stops the matching view 
   expect(calls).toEqual([]);
  }finally{agent.dispose();await pending;}
 });
+
+it('distinguishes failed tool admission from device availability, then accepts a fresh inventory',async()=>{
+ const {host,desktop}=await setup();
+ const agent=(await host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(false);
+ expect(desktop.live('','task')).toBe(false);
+ expect(await host.desktopStatus(undefined,'task')).toMatchObject({state:'tools_unavailable'});
+ expect(await desktopRequest(agent,'inspect',{})).toMatchObject({status:'refused',reason:'tools_not_ready'});
+ agent.reportToolsReady(true);
+ expect(await host.desktopStatus(undefined,'task')).toMatchObject({state:'unpaired'});
+});
