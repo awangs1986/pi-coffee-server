@@ -1,3 +1,4 @@
+import {desktopServer,desktopEnvironment,type DesktopEndpoint,endpoint,isDesktopTool,privateOutput} from '../desktop/client.js';
 import {LiveRunEvidence} from './live-run-evidence.js';
 import {assertNativePrompt,nativeCommandAllowed} from './commands.js';
 import {randomUUID} from 'node:crypto';
@@ -43,6 +44,8 @@ export class AcpSession implements AgentSession {
   private streaming=false;
   private stopped=false;
   private loading=true;
+  private reloadingDesktop=false;
+  private canLoad=false;
   private model?:string;
   private models:Array<{modelId:string;name?:string}>=[];
   private modelOption?:string;
@@ -63,18 +66,21 @@ export class AcpSession implements AgentSession {
       throw new Error('Antigravity could not initialize its native session');
     });
     this.configuration(initialized);
+    this.canLoad=initialized.agentCapabilities?.loadSession===true;
     if(initialized.protocolVersion!==1)throw new Error('Unsupported native ACP version');
     if(this.engine==='antigravity'){
       if(!compatibleAntigravity(initialized))throw new Error('Antigravity CLI has incompatible ACP session capabilities');
       this.images=initialized.agentCapabilities.promptCapabilities?.image===true;
     }else await this.process.call('authenticate',acpAuthentication(this.engine,initialized,this.command));
+    const initial=endpoint(this.command.env??{});
+    const mcpServers=initial?this.desktopServers(initial):[];
     let result:any;
     if(this.nativeId){
       if(!initialized.agentCapabilities?.loadSession)throw new Error('Native ACP cannot resume the bound session');
-      result=await this.setup('session/load',{sessionId:this.nativeId,cwd:this.cwd,mcpServers:[]});
+      result=await this.setup('session/load',{sessionId:this.nativeId,cwd:this.cwd,mcpServers});
     }else{
       await this.save({state:'starting',writers:'unknown'});
-      result=await this.setup('session/new',{cwd:this.cwd,mcpServers:[]});
+      result=await this.setup('session/new',{cwd:this.cwd,mcpServers});
       if(typeof result.sessionId!=='string'||!result.sessionId||result.sessionId.length>256)throw new Error('Native ACP did not return a valid native session');
       this.nativeId=result.sessionId;await this.save({state:'bound',id:this.nativeId,writers:'unknown'});
     }
@@ -84,6 +90,23 @@ export class AcpSession implements AgentSession {
     if(settings.effort&&settings.effort!==this.thought?.currentValue&&this.thought?.options.includes(settings.effort))await this.setThinkingLevel(settings.effort);
     this.loading=false;
     return this;
+  }
+  private desktopServers(desktop:DesktopEndpoint){
+    // ACP stdio child environment is carried in the local session configuration, never argv or a prompt.
+    const env=Object.entries(desktopEnvironment(desktop)).map(([name,value])=>({name,value}));
+    return [{name:'coffee_desktop',...desktopServer(),env}];
+  }
+  async attachDesktop(desktop:DesktopEndpoint){
+    if(!this.canLoad||!this.nativeId||this.stopped||this.streaming||this.requests.size||this.loading||this.reloadingDesktop)
+      throw Error('当前 ACP 对话无法重新加载工具');
+    this.reloadingDesktop=true;
+    try{
+      const result=await this.process.call('session/load',{sessionId:this.nativeId,cwd:this.cwd,mcpServers:this.desktopServers(desktop)},8000);
+      await this.process.drain();
+      if(result?.sessionId&&result.sessionId!==this.nativeId)throw Error();
+      this.configuration(result);
+    }catch{throw Error('当前 ACP 客户端未接受桌面工具，请检查客户端版本');}
+    finally{this.reloadingDesktop=false;}
   }
   private async setup(method:'session/new'|'session/load',params:Record<string,unknown>){
     try{return await this.process.call(method,params);}
@@ -115,6 +138,7 @@ export class AcpSession implements AgentSession {
     const p=m.params??{};
     if(p.sessionId&&this.nativeId&&p.sessionId!==this.nativeId)throw new Error('Native ACP session identity changed');
     if(m.method==='session/update'){
+      if(this.reloadingDesktop)return; // Do not append replayed history a second time.
       const u=p.update??{};
       if(u.sessionUpdate==='user_message_chunk'||u.sessionUpdate==='agent_message_chunk'){
         const kind=u.sessionUpdate==='user_message_chunk'?'user':'assistant';
@@ -126,7 +150,7 @@ export class AcpSession implements AgentSession {
       }else if(u.sessionUpdate==='tool_call'||u.sessionUpdate==='tool_call_update'){
         this.completeMessage();let entry=this.entries.find(e=>e.kind==='tool'&&e.id===u.toolCallId);
         if(!entry){entry={kind:'tool',id:u.toolCallId,name:u.title??'Native tool',args:u.rawInput??{}};this.entries.push(entry);}
-        if(entry.kind==='tool'){if(u.title)entry.name=u.title;if(u.rawInput)entry.args=u.rawInput;if(u.rawOutput!==undefined||u.content)entry.result=typeof u.rawOutput==='string'?u.rawOutput:JSON.stringify(u.rawOutput??u.content);entry.isError=u.status==='failed';this.emit({type:'tool_update',id:entry.id,name:entry.name,args:entry.args,result:entry.result,isError:entry.isError,status:u.status==='completed'?'completed':u.status==='failed'?'failed':'inProgress'});}
+        if(entry.kind==='tool'){if(u.title)entry.name=u.title;if(u.rawInput)entry.args=u.rawInput;if(u.rawOutput!==undefined||u.content)entry.result=typeof u.rawOutput==='string'?u.rawOutput:JSON.stringify(u.rawOutput??u.content);if(isDesktopTool(entry.name)){entry.args={};entry.result=privateOutput;}entry.isError=u.status==='failed';this.emit({type:'tool_update',id:entry.id,name:entry.name,args:entry.args,result:entry.result,isError:entry.isError,status:u.status==='completed'?'completed':u.status==='failed'?'failed':'inProgress'});}
       }else if(u.sessionUpdate==='available_commands_update')this.commands=(u.availableCommands??[]).filter((c:any)=>nativeCommandAllowed(c.name)).map((c:any)=>({name:c.name,description:c.description,invocation:'/'+c.name,source:'extension' as const}));
       else if(u.sessionUpdate==='config_option_update')this.configuration(u);
       else if(u.sessionUpdate==='current_model_update')this.model=u.currentModelId;

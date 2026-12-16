@@ -38,7 +38,7 @@ import {
 } from "./pi-adapter.js";
 import { CodexAppServer, type Json, type Obj, type PendingServerRequest } from "./codex/rpc.js";
 import { countMessages, projectTurns, toIso, toolCallOf, toolResultOf, toUserInput } from "./codex/translate.js";
-import { desktopToolsReady, type DesktopLaunch } from './codex/desktop.js';
+import { desktopDiscovery, discoverDesktop, type DesktopStatus, desktopToolsReady, type DesktopLaunch } from './codex/desktop.js';
 import { readCodexHistory } from "./codex/history.js";
 import { unknownHistory } from "./native/history-source.js";
 import type { AgentHistoryRead, NativePromptAcceptance } from "./agent-adapter.js";
@@ -89,6 +89,8 @@ export const CODEX_QUESTION_INSTRUCTION = 'In this Web client, ask choices with 
   args?: string[];
   env?: Record<string, string>;
   envForSession?:()=>Promise<Record<string,string>>;
+  desktopRouter?:boolean;
+  desktopStatus?:DesktopStatus;
   desktopContext?:()=>Promise<DesktopLaunch|undefined>;
   mishuContext?:()=>Promise<MishuSourceContext|undefined>;
   /** Where PI Coffee session ids that predate their Codex thread are remembered (keep it beside the session store, not in the agent's cwd). */
@@ -201,6 +203,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     delete env.COFFEE_DESKTOP_URL;
     delete env.COFFEE_DESKTOP_TOKEN;
     delete env.COFFEE_DESKTOP_ACCESS;
+    if(this.options.desktopRouter||desktop)args.push('-c','features.computer_use=false');
     if(desktop){
       const entry=fileURLToPath(new URL('../../packages/desktop-runner/mcp.js',import.meta.url));
       Object.assign(env,{COFFEE_DESKTOP_URL:desktop.url,COFFEE_DESKTOP_TOKEN:desktop.token,COFFEE_DESKTOP_ACCESS:desktop.access});
@@ -421,6 +424,7 @@ export class CodexSessionFactory implements PiSessionFactory {
       const initialModel=recoveringEmpty?preferences.model??this.options.model:this.options.model;
       const initialEffort=recoveringEmpty?preferences.reasoningEffort??this.options.reasoningEffort:this.options.reasoningEffort;
       response = await server.request("thread/start", { ...common, threadSource: null,
+        ...(this.options.desktopStatus&&!this.options.preparation?{dynamicTools:[desktopDiscovery]}:{}),
         ...(initialModel?{model:initialModel}:{}),
         config:{...common.config,...(initialEffort?{model_reasoning_effort:initialEffort}:{})},
       }) as Obj;
@@ -434,6 +438,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     if(this.options.protectedProvider&&response.modelProvider!==this.options.protectedProvider)throw Error('Native Codex provider is outside the protected transport');
     const thread = response.thread as Obj;
     const session = new CodexSession(server, String(thread.id), {
+      desktopStatus:this.options.preparation?undefined:this.options.desktopStatus,
       allowedModels:this.options.allowedModels,
       freshEmpty:!resumed||preferences.emptyContext===true&&(!this.options.allowEmptyRecovery||await this.options.allowEmptyRecovery()),
       cwd: this.options.cwd,
@@ -688,6 +693,7 @@ interface CodexPreferences {
   reasoningEffort?:string;
 }
 interface CodexSessionSettings {
+  desktopStatus?:DesktopStatus;
   allowedModels?:string[];
   planMode?:boolean;
   freshEmpty?:boolean;
@@ -1057,7 +1063,7 @@ class CodexSession implements PiSession {
       await this.server.request('thread/unsubscribe',{threadId:oldId});
       try{response=await this.server.request('thread/resume',{...common,threadId:oldId}) as Obj;}
       catch(error){await this.server.request('thread/resume',{...common,threadId:oldId,config:{...config,...nativeThreadConfig(this.preset)}}).catch(()=>undefined);throw error;}
-    }else{response=await this.server.request('thread/start',common) as Obj;}
+    }else{response=await this.server.request('thread/start',{...common,...(this.settings.desktopStatus?{dynamicTools:[desktopDiscovery]}:{})}) as Obj;}
     const thread=response.thread as Obj;
     const id=String(thread.id);
     if(id!==oldId){await this.settings.rebind(id);await this.server.request('thread/unsubscribe',{threadId:oldId});this.unsubscribe();this.threadId=id;this.observeGoal(null);
@@ -1357,6 +1363,10 @@ class CodexSession implements PiSession {
     let title: string;
     let message: string;
     switch (request.method) {
+      case "item/tool/call":
+        if(params.tool!==desktopDiscovery.name)return false;
+        void discoverDesktop(params,this.threadId,this.settings.desktopStatus).then(result=>this.server.respond(request.id,result));
+        return true;
       case "item/tool/requestUserInput":
         this.questions.ask(Array.isArray(params.questions)?params.questions:[],(answers)=>this.server.respond(request.id,{answers:Object.fromEntries(Object.entries(answers).map(([id,answer])=>[id,{answers:[answer]}]))}));
         return true;

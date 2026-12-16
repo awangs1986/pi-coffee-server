@@ -203,7 +203,10 @@ Issues carry scope, status and acceptance evidence; checked-in code and tests ca
 
 - Session environment and consent guidance: [contract](spec/session-environment.md), [Server #16](https://github.com/awangs1986/pi-coffee-server/issues/16).
 
-- Server 1.33 · Browser 1.34 requires Host availability for discovery · [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built-in bridge, Windows companion, native tool readiness and local batch verification. Explicit activation and per-window grants required.
+- Server 1.35 · [统一桌面操作与同机核验](spec/desktop-routing.md) · SSHME, test computers, Codex native discovery, Pi and MCP. Windows 0.2.1 source candidate.
+- Server 1.34 · [实时感知与游戏测试](spec/desktop-realtime.md) · [#195](https://github.com/awangs1986/pi-coffee-server/issues/195) · [验收与限制](reviews/desktop-realtime-20261216.md). Windows companion 0.2.0, source candidate. No production activation.
+- Server 1.33 baseline · [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built-in bridge, Windows companion, native tool readiness and local batch verification. Explicit activation and per-window grants required.
+- Browser 1.34 · [旧 Host 兼容范围](spec/desktop-runner.md) · 桌面连接命令以当前 Host 的启用状态为准。
 
 - SSHME assistance on the Web user’s computer: [contract](spec/sshme.md), [Server #17](https://github.com/awangs1986/pi-coffee-server/issues/17).
 

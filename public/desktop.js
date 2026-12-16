@@ -3,13 +3,13 @@ export const DESKTOP_COMMAND={name:'desktop',invocation:'/desktop',description:'
 export function initDesktop({context,onOpen,notify}){
   const el=id=>document.getElementById('desktop-'+id);
   const dialog=el('dialog'),select=el('devices'),access=el('access'),live=el('live');
-  let lease=null,timer,expireCode,epoch=0,rows=[],active=null,busy=false,owner;
-  const same=ctx=>ctx&&ctx.id===context().id&&ctx.user===context().user;
+  let lease=null,timer,expireCode,epoch=0,rows=[],active=null,busy=false,owner,route;
+  const same=ctx=>ctx&&ctx.id===context().id&&ctx.user===context().user&&ctx.epoch===context().epoch;
   const status=msg=>{el('status').textContent=msg;};
   const clearCode=()=>{clearTimeout(expireCode);el('code').hidden=true;el('code').textContent='';};
   async function send(action,body={}){
     const r=await fetch('/api/desktop',{method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({action,...body}),keepalive:action==='stop',signal:AbortSignal.timeout(9000)});
+      body:JSON.stringify({action,...body}),keepalive:action==='stop',signal:AbortSignal.timeout(action==='connect'?25000:9000)});
     const data=await r.json();
     if(!r.ok||data.enabled===false)throw Error(data.error||'Host 尚未启用桌面连接。');
     return data;
@@ -22,7 +22,7 @@ export function initDesktop({context,onOpen,notify}){
     access.disabled=busy||!!active;
     select.disabled=busy;
     el('forget').disabled=busy||!row;
-    el('connect').disabled=busy||!!active||!row?.online||row.busy||!context().id||context().engine!=='codex'||!context().idle;
+    el('connect').disabled=busy||!!active||!row?.online||row.busy||!context().id||!context().idle;
     el('stop').hidden=!active;
     el('refresh').disabled=busy;
     el('pair').disabled=busy;
@@ -49,11 +49,11 @@ export function initDesktop({context,onOpen,notify}){
     if(lease&&!same(lease.ctx))stop();
     if(dialog.open&&owner&&!same(owner))dialog.close();
   }
-  function watch(receipt,ctx){
+  function watch(receipt,ctx,onReady){
     drop();
     lease={...receipt,ctx};
     active=receipt;
-    live.textContent='正在准备 Codex 桌面 · 停止';
+    live.textContent='正在准备桌面 · 停止';
     live.hidden=false;
     const current=lease;
     async function renew(){
@@ -65,13 +65,14 @@ export function initDesktop({context,onOpen,notify}){
         if(response.ready&&!current.ready){
           current.ready=true;
           live.textContent=(current.access==='control'?'桌面操作':'桌面查看')+' · 停止';
-          notify('Codex 桌面工具已就绪，可在此对话发送操作要求。');
+          notify('桌面工具已就绪，可在此对话发送操作要求。');
+          if(onReady&&same(ctx)&&!document.hidden)onReady(current.id);
         }
         timer=setTimeout(renew,current.ready?5000:1000);
       }catch{
         if(lease===current&&!current.stopping){
           stop();
-          notify(current.ready?'桌面连接已失效，请重新连接。':'Codex 桌面工具未就绪，请确认设备在线后重新连接。');
+          notify(current.ready?'桌面连接已失效，请重新连接。':'桌面工具未就绪，请确认设备在线后重新连接。');
         }
       }
     }
@@ -101,11 +102,14 @@ export function initDesktop({context,onOpen,notify}){
         return new Option(summary,row.id);
       }));
       if(active){select.value=active.device;access.value=active.access;}
-      status(active?(active.ready?'当前对话正在使用桌面。':'正在准备 Codex 桌面工具。'):!rows.length?'请先配对电脑并分享窗口。':
-        !owner.id||owner.engine!=='codex'||!context().idle?'请选择空闲的 Codex 对话。':'保持此页可见，切换对话将停止共享。');
+      status(active?(active.ready?'当前对话正在使用桌面。':'正在准备桌面工具。'):!rows.length?'请先配对电脑并分享窗口。':
+        !owner.id||!context().idle?'请选择空闲的对话。':'保持此页可见，切换对话将停止共享。');
     });
   }
-  function open(){
+  function open(options={}){
+    route=options;
+    el('purpose').textContent=route.purpose==='testing'?'关联测试机 · 将通过 SSH 核对目标':
+      route.purpose==='sshme'?'关联我的电脑 · 将通过 SSH 核对目标':'独立窗口 · 未关联 SSH 目标';
     onOpen();epoch++;busy=false;owner=context();clearCode();
     rows=[];active=null;select.replaceChildren();access.value='view';
     if(!dialog.open)dialog.showModal();
@@ -118,8 +122,8 @@ export function initDesktop({context,onOpen,notify}){
     expireCode=setTimeout(clearCode,Math.max(0,ticket.until-Date.now()));
     status('请在目标电脑的助手中输入以上信息，配对码 5 分钟有效。完成后刷新设备。');
   });
-  el('connect').onclick=()=>request('connect',{device:select.value,access:access.value,epoch:selected()?.epoch},(receipt,ctx)=>{
-    watch(receipt,ctx);dialog.close();
+  el('connect').onclick=()=>request('connect',{purpose:route.purpose,runnerId:route.runnerId,device:select.value,access:access.value,epoch:selected()?.epoch},(receipt,ctx)=>{
+    watch(receipt,ctx,route.onReady);dialog.close();
   });
   el('forget').onclick=()=>{
     const id=select.value;
@@ -130,10 +134,10 @@ export function initDesktop({context,onOpen,notify}){
   el('refresh').onclick=refresh;
   el('stop').onclick=()=>{if(active)stop({...active,ctx:owner});dialog.close();};
   el('close').onclick=()=>dialog.close();
-  el('btn').onclick=open;
+  el('btn').onclick=()=>open();
   live.onclick=()=>stop();
-  dialog.addEventListener('close',()=>{epoch++;busy=false;owner=null;clearCode();});
+  dialog.addEventListener('close',()=>{epoch++;busy=false;owner=null;route=null;clearCode();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&lease)stop();});
   window.addEventListener('pagehide',()=>stop());
-  return {open,sync};
+  return {open,sync,ready:(id,grant)=>lease?.ctx.id===id&&lease.id===grant&&lease.ready&&!lease.stopping};
 }

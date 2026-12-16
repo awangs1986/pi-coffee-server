@@ -138,6 +138,24 @@ try{
    console.log('DESKTOP_SYNTHETIC_30_OK',JSON.stringify({steps:6,calls:1,images:0,
      localMs:stats(direct),loopbackMs:stats(wire),pairedDeltaMs:stats(extra)}));
  }
+ // Verify the real stdio → Host → WSS round trip, not only a local class.
+ const read=async (name,args)=>JSON.parse((await rpc('tools/call',{name,arguments:args})).content[0].text);
+ const start=await read('inspect',{});
+ const fresh=await read('inspect',{since:start.view});
+ assert.equal(fresh.delta,true);
+ assert.deepEqual(fresh.controls,[]);
+ assert.equal(fresh.timing.inferenceMs,null);
+ assert.ok(fresh.timing.roundTripMs>=0);
+ const find={name:'Sync',role:'check'};
+ const desired=!value;
+ const save=await read('run',{base:fresh.view,remember:'sync',
+   steps:[{op:'set',find,value:desired,when:{...find,value:!desired}}]});
+ assert.equal(save.remembered,'sync');
+ const again=await read('run',{base:save.nextView,routine:'sync'});
+ assert.equal(again.status,'verified');
+ assert.deepEqual(again.skipped,[1]);
+ assert.equal(value,desired);
+ console.log('DESKTOP_REALTIME_MCP_OK');
  // Stop a local wait before it can reach the following side effect. A late
  // acknowledgement from this grant must never unlock the next one.
  const last=await rpc('tools/call',{name:'inspect',arguments:{}});

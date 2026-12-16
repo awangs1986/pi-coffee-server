@@ -1,3 +1,4 @@
+import {desktopEnvironment,projectDesktopEvent,type DesktopEndpoint,isDesktopTool,privateOutput} from './desktop/client.js';
 import {bounded,preparationExecution,preparationBudget} from './preparation-execution.js';
 import {spawn} from 'node:child_process';
 import {ownedNativeAuditClose} from './native-audit-process.js';
@@ -76,6 +77,7 @@ export const HOST_STRIPPED_ENV_KEYS = [
   "PI_COFFEE_SERPER_KEY",
   "PI_COFFEE_RELAY_TOKENS",
   "SERPER_API_KEY",
+  "COFFEE_DESKTOP_TOKEN","COFFEE_DESKTOP_URL","COFFEE_DESKTOP_ACCESS",
   "PI_COFFEE_GITEA_CLIENT_SECRET",
   // Host-side Gitea forge token (workspace/git helper); never inherit into Agent children.
   "PI_COFFEE_GITEA_TOKEN",
@@ -203,10 +205,10 @@ export class RpcPiSessionFactory implements PiSessionFactory {
     try{await session.start();return await session.getModels();}finally{await session.stop();}
   }
 
-  async create(options: { sessionId: string; workspaceSessionId?:string; requireExisting?:boolean }): Promise<PiSession> {
+  async create(options: { sessionId: string; workspaceSessionId?:string; desktop?:DesktopEndpoint; requireExisting?:boolean }): Promise<PiSession> {
     return this.startWithRecovery(()=>this.createOnce(options));
   }
-  private async createOnce(options: { sessionId: string; workspaceSessionId?:string; requireExisting?:boolean }): Promise<PiSession> {
+  private async createOnce(options: { sessionId: string; workspaceSessionId?:string; desktop?:DesktopEndpoint; requireExisting?:boolean }): Promise<PiSession> {
     const args = appendSkillArgs(
       appendExtensionArgs([...(this.options.args ?? [])], [...this.extensions(),...await this.options.extensionsForSession?.(options.workspaceSessionId??options.sessionId)??[]]),
       this.options.skills ?? [],
@@ -238,7 +240,7 @@ export class RpcPiSessionFactory implements PiSessionFactory {
       model: existing ? undefined : this.options.model,
       env: {
         ...(this.options.agentDir === undefined ? {} : { PI_CODING_AGENT_DIR: this.options.agentDir }),
-        ...buildHostChildEnv(environment),
+        ...buildHostChildEnv(environment),...desktopEnvironment(options.desktop),
         PI_COFFEE_DISPATCH_CONTROL: dispatchToken,
         PI_COFFEE_CONTEXT_CONTROL: "1",
         PI_COFFEE_ROOT_SESSION: this.options.runtimeIdForSession?.(options.workspaceSessionId ?? options.sessionId) ?? options.sessionId,
@@ -470,7 +472,8 @@ class RpcPiSession implements PiSession {
       } else if (event.type === "agent_settled") {
         this.stopWatching();
       }
-      for (const listener of this.listeners) listener(event);
+      const projected=projectDesktopEvent(event);
+      for (const listener of this.listeners) listener(projected);
     });
   }
 
@@ -867,7 +870,7 @@ export function projectHistory(rawEntries: unknown[], leafId: string | null, opt
             id: callId,
             ...stamp,
             name: stringOr(block.toolName, stringOr(block.name, "tool")),
-            args: toJson(block.input ?? block.arguments ?? null),
+            args: isDesktopTool(block.toolName??block.name)?{}:toJson(block.input ?? block.arguments ?? null),
           };
           toolsByCallId.set(callId, tool);
           out.push(tool);
@@ -875,7 +878,7 @@ export function projectHistory(rawEntries: unknown[], leafId: string | null, opt
       } else if (message.role === "toolResult" || message.role === "tool_result") {
         const callId = stringOr(message.toolCallId, "");
         const tool = toolsByCallId.get(callId);
-        const fullResult = textOf(content);
+        const fullResult = isDesktopTool(tool?.name??message.toolName)?privateOutput:textOf(content);
         const result = options.preserveToolContent ? fullResult : fullResult.slice(0, MAX_TOOL_RESULT_CHARS);
         // Pi's edit tool records the diff it applied; keep it so a reloaded
         // browser shows the same change view as the live one did.

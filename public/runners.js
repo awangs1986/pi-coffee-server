@@ -1,5 +1,5 @@
 // User-scoped metadata only; Host owns SSH, credentials and native instructions.
-export function initRunners({onOpen}) {
+export function initRunners({onOpen,onDesktop}) {
  const $=id=>document.getElementById(id),dialog=$('runners-dialog'),form=$('runner-form');
  let rows=[],editing=null,busy=false,epoch=0,available=false;
  const status=(message,error=false)=>{$('runners-status').textContent=message;$('runners-status').classList.toggle('error',error);};
@@ -24,7 +24,14 @@ export function initRunners({onOpen}) {
      if(action==='test')return ()=>status(data.message,!data.ok);
      const list=await request({action:'list'});return ()=>{rows=list.runners;if(editing===row.id)reset();render();status('已清除。各对话会在下一轮消息中得知测试服务器已移除。');};
     });});actions.append(button);
-   }item.append(actions);list.append(item);
+   }
+   if(onDesktop&&row.platform==='windows'){
+    const button=document.createElement('button');button.type='button';button.className='btn small';
+    button.textContent='关联桌面';button.dataset.runnerAction='desktop';
+    button.onclick=()=>{if(!busy){dialog.close();onDesktop(row.id);}};
+    actions.append(button);
+   }
+   item.append(actions);list.append(item);
   }
  }
  async function perform(work){

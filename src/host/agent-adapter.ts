@@ -73,6 +73,8 @@ export interface AgentModels {
 export interface NativePromptAcceptance { nativeRunId: string }
 
 export interface AgentSession {
+  /** An adapter may refresh its MCP inventory without stopping the process or any detached writers. */
+  attachDesktop?(desktop:import('./desktop/client.js').DesktopEndpoint):Promise<void>;
   /** Reads already observed live evidence without starting or querying a native runtime. */
   readRunEvidence?(runId?:string):AgentRunEvidence|Promise<AgentRunEvidence>;
   backgroundState?(): Promise<{known:boolean;active:number}>;
@@ -150,7 +152,7 @@ export interface AgentSessionFactory {
   commandCatalog?(engine: import("../shared/protocol.js").AgentEngine): Promise<CommandInfo[]>;
   modelCatalog?(engine: import("../shared/protocol.js").AgentEngine): Promise<AgentModels>;
   /** Start (or resume, when the store already has it) the session with this id. */
-  create(options: { sessionId: string; workspaceSessionId?: string; requireExisting?: boolean }): Promise<AgentSession>;
+  create(options: { sessionId: string; workspaceSessionId?: string; desktop?:import("./desktop/client.js").DesktopEndpoint; requireExisting?: boolean }): Promise<AgentSession>;
   /** Conversations in the durable store, newest first. */
   list(): Promise<AgentSessionListing[]>;
   /** Remove a conversation from the durable store. Resolves false when unknown. */

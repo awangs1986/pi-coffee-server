@@ -1,5 +1,8 @@
 import {createHash,randomUUID} from "node:crypto";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {endpoint,callDesktop,desktopRequest} from './desktop/client.js';
+import {desktopTools} from './desktop/tools.js';
+import type {TSchema} from 'typebox';
 import {parameters,callPeer} from './peer-tool.js';
 import {PEER_TOOL,PEER_DESCRIPTION} from '../shared/conversation-relay.js';
 import { HOST_ENVIRONMENT_INSTRUCTION as instruction } from "./session-instructions.js";
@@ -64,6 +67,17 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
       },
     });
   }
+  const desktop=endpoint();
+  const tools=desktop?desktopTools(desktop.access):[];
+  const names=tools.map(tool=>'coffee_desktop_'+tool.name);
+  if(desktop)for(const tool of tools){
+    pi.registerTool({name:'coffee_desktop_'+tool.name,label:'Desktop Runner · '+tool.name,
+      description:tool.description,parameters:tool.inputSchema as TSchema,
+      async execute(_id,args,signal){
+        const result=await callDesktop(desktop,tool.name,args,signal);
+        return {content:result.content,details:{isError:result.isError}};
+      }});
+  }
   const accountGuidance=process.env.PI_COFFEE_ACCOUNT_GUIDANCE?.trim();
   let speechInstructions:string|undefined;
   pi.registerCommand('coffee-speech-control',{description:'Host private speech instruction slot',handler:async(args,ctx)=>{
@@ -90,7 +104,12 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
   }
   // This final platform hook intercepts ALL registered/native/nested tool calls,
   // independent of declarations, Harness activation, or a model-supplied name.
-  pi.on('tool_call',()=>reportOnly?{block:true,reason:'Host report-only run: tools and new execution are forbidden'}:undefined);
+  pi.on('tool_call',event=>{
+    if(reportOnly)return {block:true,reason:'Host report-only run: tools and new execution are forbidden'};
+    if((desktop||process.env.PI_COFFEE_DESKTOP_ROUTER==='on')&&['computer_use','computer','computer_use_preview'].includes(event.toolName))
+      return {block:true,reason:desktop?'Use coffee_desktop_inspect for the shared window. Never repeat an uncertain input.':
+        'Remote GUI needs Desktop Runner. Ask the user to connect /desktop or link the selected test computer.'};
+  });
   if(process.env.PI_COFFEE_MISHU_TOKEN)pi.registerCommand('mishu-report',{description:'整理已登记任务的结果并可靠记录汇报',handler:async(args,ctx)=>{
     try{
       if(reportOnly)throw Error('A report is already processing');
@@ -142,18 +161,23 @@ export default async function hostEnvironment(pi: ExtensionAPI): Promise<void> {
     const payload=withHostEnvironment(event.payload,ctx.model?.api);
     const scoped=accountGuidance?withHostEnvironment(payload,ctx.model?.api,accountGuidance):payload;return speechInstructions?withHostEnvironment(scoped,ctx.model?.api,speechInstructions):scoped;
   });
-  if (process.env.PI_COFFEE_PEER_TOKEN && process.env.PI_COFFEE_PEER_URL) {
+  if(process.env.PI_COFFEE_PEER_TOKEN&&process.env.PI_COFFEE_PEER_URL)names.push(PEER_TOOL);
+  if(names.length){
     // Register with the optional Harness before it selects the Chat tool table.
     const harness = await import('pi-coffee-harness').catch(error => {
       if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
       return undefined;
     });
-    harness?.registerChatTools(pi,[PEER_TOOL]);
-    const selectPeerTool = () => {
+    harness?.registerChatTools(pi,names);
+    const selectHostTools = () => {
       const active = pi.getActiveTools();
-      if (!reportOnly && active.length && !active.includes(PEER_TOOL)) pi.setActiveTools([...active,PEER_TOOL]);
+      if(!reportOnly&&active.length&&names.some(name=>!active.includes(name)))pi.setActiveTools([...new Set([...active,...names])]);
     };
-    pi.on('session_start',selectPeerTool);
-    pi.on('before_agent_start',selectPeerTool);
+    pi.on('session_start',async()=>{
+      selectHostTools();
+      if(desktop&&!reportOnly&&tools.every(t=>pi.getActiveTools().includes('coffee_desktop_'+t.name)))
+        await desktopRequest(desktop,'registered',tools.map(t=>t.name)).catch(()=>{});
+    });
+    pi.on('before_agent_start',selectHostTools);
   }
 }
