@@ -296,6 +296,7 @@ export type ClientFrame = (
     }) & {conversationId?:string;bindingEpoch?:string;recoveryGeneration?:string};
 
 export type ServerFrame = (
+  | {v:typeof PROTOCOL_VERSION;type:"desktop_request";sessionId:string;request:{id:string;upgrade?:string;access:'view'|'control';purpose:'sshme'|'testing'|'standalone';until:number}|null}
   | {v:typeof PROTOCOL_VERSION;type:"answer_deliveries_changed";sessionId:string}
   | {v:typeof PROTOCOL_VERSION;type:"backup_status";scope:string;schedule?:JsonValue;retention?:JsonValue;restores?:JsonValue;repository?:JsonValue;tasks:{taskId:string;engine:AgentEngine;state:string;coverage:string;checkpointId:string|null;captureAt:string|null;ageMs:number|null;stale:boolean;reason?:string}[]}
   | {v:typeof PROTOCOL_VERSION;type:"agent_command_result";sessionId:string;requestId?:string;name:string;text:string}

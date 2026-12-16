@@ -6,14 +6,20 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CodexSessionFactory} from '../dist/src/host/codex-adapter.js';
 
+import {DesktopBridge} from '../dist/packages/desktop-runner/bridge.js';
+import {desktopRequest} from '../dist/src/host/desktop/client.js';
+
 const tool='coffee_remote_status';
 {
  const root=await mkdtemp(join(tmpdir(),'coffee-routing-probe-'));
- let calls=0,advertised=false,received=false,lookups=0;
+ let afterCompact=false,resumeAdvertised=false,calls=0,advertised=false,received=false,lookups=0;
  const endpoint=createServer(async(req,res)=>{
   if(!req.url.endsWith("/responses")){res.writeHead(404);res.end();return;}
   const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
   calls++;
+  if(calls>3&&JSON.stringify(body.input).includes("Check availability after compaction."))
+    afterCompact=JSON.stringify(body).includes('mcp__coffee_desktop')||body.tools?.some(t=>t.name==='mcp__coffee_desktop__inspect');
+  if(calls===3)resumeAdvertised=JSON.stringify(body).includes("coffee_desktop")&&JSON.stringify(body).includes("status");
   if(calls===1)advertised=body.tools?.some(t=>t.name===tool)||
     JSON.stringify(body.input).includes('coffee_remote_status(args:'); // Codex Code Mode
   else received=JSON.stringify(body.input).includes('inspect only');
@@ -35,9 +41,14 @@ const tool='coffee_remote_status';
  const config={model:'gpt-6.3-astra',model_provider:'fixture','model_providers.fixture.name':'fixture',
   'model_providers.fixture.base_url':`http://127.0.0.1:${endpoint.address().port}/v1`,
   'model_providers.fixture.wire_api':'responses','model_providers.fixture.requires_openai_auth':false};
- const factory=new CodexSessionFactory({cwd:root,codexHome:join(root,'codex'),cliPath:process.argv[2]??'codex',sandbox:'read-only',approvalPolicy:'never',
-  desktopRouter:true,desktopStatus:async()=>{lookups++;return {state:'view',purpose:'testing'};},
+ const bridge=new DesktopBridge({root:join(root,'bridge'),bind:'127.0.0.1',port:0});
+ await bridge.start();
+ let launch;
+ const createFactory=(resume=false)=>new CodexSessionFactory({cwd:root,
+  desktopContext:async()=>launch=bridge.openAgent({scope:'a',task:'test',engine:'codex',generation:'one',current:async()=>true}),codexHome:join(root,'codex'),cliPath:process.argv[2]??'codex',sandbox:'read-only',approvalPolicy:'never',
+  desktopRouter:true,desktopStatus:resume?undefined:async()=>{lookups++;return {state:'view',purpose:'testing'};},
   args:Object.entries(config).flatMap(([key,value])=>['-c',`${key}=${JSON.stringify(value)}`])});
+ let factory=createFactory();
  const waitFor=async predicate=>{
   for(let attempt=0;attempt<750;attempt++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,20));}
   assert.ok(predicate(),'Desktop discovery did not arrive');
@@ -51,9 +62,28 @@ const tool='coffee_remote_status';
   assert.equal(lookups,1,'Host did not receive exactly one native callback');
   assert.equal(received,true,'status not returned to the next inference');
   assert.equal(calls,2);
+  assert.equal((await desktopRequest(launch,'status',{})).ready,true,'new thread lacks the on-demand tools');
+  const id=session.threadId;
+  await session.stop();await factory.close();
+  factory=createFactory(true);
+  const resumed=await factory.create({sessionId:id,requireExisting:true});
+  assert.equal(resumed.threadId,id);
+  assert.equal((await desktopRequest(launch,'status',{})).ready,true,'resumed thread lacks the on-demand tools');
+  const events2=[];
+  resumed.onEvent(event=>events2.push(event));
+  await resumed.prompt('Report the current desktop status.');
+  await waitFor(()=>events2.some(event=>event.type==='agent_settled'));
+  assert.equal(resumeAdvertised,true,'resumed conversation has no desktop status tool');
+  await resumed.compact();
+  const done=events2.filter(event=>event.type==='agent_settled').length;
+  await resumed.prompt('Check availability after compaction.');
+  await waitFor(()=>events2.filter(event=>event.type==='agent_settled').length>done);
+  assert.equal(afterCompact,true,'compacted Codex thread has lost desktop tools');
+  assert.equal((await desktopRequest(launch,'status',{})).ready,true);
+  await resumed.stop();
   console.log('NATIVE_CODEX_DESKTOP_DISCOVERY_OK');
  }finally{
   try{await factory.close();}
-  finally{await new Promise(resolve=>endpoint.close(resolve));await rm(root,{recursive:true,force:true});}
+  finally{await bridge.close();await new Promise(resolve=>endpoint.close(resolve));await rm(root,{recursive:true,force:true});}
  }
 }

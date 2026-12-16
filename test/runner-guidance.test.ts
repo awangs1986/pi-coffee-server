@@ -36,6 +36,8 @@ it('delivers account test-server changes only to Work, never Chat or SSHME disco
   expect(await chatPrompt('ordinary Chat')).not.toMatch(/runners\.json|No test server|SSHME/);
   const {runner:computer}=await local.handle({action:'save',runner:{name:'Assistance',host:'home.invalid',username:'test',port:22,platform:'windows',workdir:''}}) as any;
   const prepared=await local.handle({action:'sshme',id:computer.id,request:'Open the log'}) as any;
+  const pasted=await prompt(prepared.prompt);
+  expect(pasted).toContain(pointer); // Matching text without the confirmed request id stays ordinary Work.
   const assistance=await prompt(prepared.prompt+'\n\n[已上传到工作目录的文件]\n- note.txt',prepared.requestId);
   expect(assistance).toContain(local.configPath);
   expect(assistance).not.toContain(runners.configPath);

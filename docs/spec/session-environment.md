@@ -1,5 +1,7 @@
 # Session environment instruction
 
+**1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
+
 Server 1.35 · [Desktop Runner routing](desktop-routing.md). Ordinary Chat retains its existing tool table. Explicit desktop sharing adds grant-scoped tools. SSHME requests suppress the automatic test pointer. No lease is inferred from prompt text.
 
 Shared-account Work guidance (2026-10-13, Server #125): the

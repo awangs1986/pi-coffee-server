@@ -1,4 +1,4 @@
-/** Stdio process installed only for a task with a live desktop grant. */
+/** Task-scoped discovery channel. Only the Host can authorize window access. */
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 import {desktopVersion} from './release.js';

@@ -1,5 +1,7 @@
 # Desktop Runner 0.2.0 · 实时感知与游戏测试
 
+**1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
+
 2026-12-16 · Server 1.34 源码候选 · [总单 #195](https://github.com/awangs1986/pi-coffee-server/issues/195) · [通用路线 #182](https://github.com/awangs1986/pi-coffee-server/issues/182)
 
 ## 范围和完成条件

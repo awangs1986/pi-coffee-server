@@ -207,6 +207,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     if(desktop){
       const entry=fileURLToPath(new URL('../../packages/desktop-runner/mcp.js',import.meta.url));
       Object.assign(env,{COFFEE_DESKTOP_URL:desktop.url,COFFEE_DESKTOP_TOKEN:desktop.token,COFFEE_DESKTOP_ACCESS:desktop.access});
+      if(desktop.access==='session')args.push('-c','mcp_servers.coffee_desktop.tool_timeout_sec=100');
       args.push('-c','mcp_servers.coffee_desktop.command='+JSON.stringify(process.execPath),
         '-c','mcp_servers.coffee_desktop.args='+JSON.stringify([entry]),
         '-c','mcp_servers.coffee_desktop.env_vars=["COFFEE_DESKTOP_URL","COFFEE_DESKTOP_TOKEN","COFFEE_DESKTOP_ACCESS"]');
@@ -228,7 +229,7 @@ export class CodexSessionFactory implements PiSessionFactory {
       env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     });
     try { await server.start(this.options.clientName ?? "pi_coffee", this.options.clientVersion ?? "0.1.0"); }
-    catch (error) { await server.stop(); throw error; }
+    catch (error) { desktop?.dispose?.();await server.stop(); throw error; }
     this.server = server;
     if(desktop)this.desktopLaunches.set(server,desktop);
     this.rateLimits = undefined;
@@ -469,7 +470,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     catch(error){ await session.stop(); throw error; }
     const desktop=this.desktopLaunches.get(server);
     if(desktop){
-      this.desktopLaunches.delete(server);
+      if(desktop.access!=='session')this.desktopLaunches.delete(server);
       desktop.reportToolsReady(await desktopToolsReady(server,String(thread.id),desktop.access));
     }
     this.live.add(session);
@@ -651,6 +652,7 @@ export class CodexSessionFactory implements PiSessionFactory {
     this.unsubscribeAccount = undefined;
     const server = this.server;
     this.server = undefined;
+    if(server)this.desktopLaunches.get(server)?.dispose?.();
     await server?.stop();
   }
 }

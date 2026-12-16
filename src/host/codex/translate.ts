@@ -48,6 +48,7 @@ export function toolCallOf(item: Obj): { name: string; args: Obj } | undefined {
     }
     case "mcpToolCall":
       if (item.server === 'coffee_desktop') {
+        if(item.tool==='status')return {name:'coffee_desktop.status',args:{}};
         const {steps,image} = asObj(item.arguments);
         return item.tool === 'run'
           ? {name:'coffee_desktop.run',args:{steps:Array.isArray(steps)?steps.length:0}}
@@ -99,6 +100,11 @@ export function toolResultOf(item: Obj): { result: Json; isError: boolean } {
         let report:Obj={};
         if(block.type==='text'&&typeof block.text==='string'&&block.text.length<=16384){
           try{report=asObj(JSON.parse(block.text));}catch{ /* no raw fallback */ }
+        }
+        if(item.tool==='status'){
+          const states=['view','control','preparing','expired','disabled','disconnected','unpaired','offline'];
+          const state=typeof report.state==='string'&&states.includes(report.state)?report.state:'unavailable';
+          return {result:text(JSON.stringify({state})),isError:!!item.error||item.status==='failed'||result.isError===true||state==='unavailable'};
         }
         const allowed=['observed','verified','delivered','effect_unknown','refused','stopped','needs_decision'];
         const status=typeof report.status==='string'&&allowed.includes(report.status)?report.status:'unavailable';

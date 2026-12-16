@@ -45,7 +45,7 @@ import {ConversationPreviewStore,createConversationPreview} from './conversation
 import {renderConversationPreview,conversationPreviewNode} from './conversation-preview-view.js';
 import {initTakeoverControls} from "./takeover-controls.js";
 import {initQueueControls} from './queue-controls.js';
-import {initDesktop,DESKTOP_COMMAND} from './desktop.js';
+import {initDesktop} from './desktop.js';
 import {initRunners} from "./runners.js";
 import {initSshme,parseSshme,SSHME_COMMAND} from './sshme.js';
 import {createRestartController,isRestart,RESTART_COMMAND} from './restart.js';
@@ -599,9 +599,13 @@ function toggleBrandMenu() {
   ui.brandBtn?.setAttribute('aria-expanded', 'true');
 }
 
-let releaseStatusRequest=0,desktopAvailable=false;
+let releaseStatusRequest=0;
+function setDesktopAvailable(available){
+  $('#desktop-btn').hidden=!available;
+}
+const desktopAvailable=()=>!$('#desktop-btn').hidden;
 function resetReleaseStatus() {
-  desktopAvailable=false;
+  setDesktopAvailable(false);
   releaseStatusRequest++;
   const target = $('#release-status');
   if (target) {
@@ -619,7 +623,7 @@ async function loadReleaseStatus({discoveryOnly=false}={}){
     const response=await fetch('/api/release',{cache:'no-store',signal:AbortSignal.timeout(3000)});
     if(!response.ok)throw Error('Unavailable');const data=await response.json();
     if(request!==releaseStatusRequest||user!==currentUser)return;
-    desktopAvailable=Array.isArray(data.hostPlugins)&&data.hostPlugins.some(p=>p?.name==='@pi-coffee/desktop-runner'&&p.state==='selected');
+    setDesktopAvailable(Array.isArray(data.hostPlugins)&&data.hostPlugins.some(p=>p?.name==='@pi-coffee/desktop-runner'&&p.state==='selected'));
     if(discoveryOnly)return;
     const versions=[['Web',data.webVersion,data.webBackendCommit],['Host',data.hostVersion,data.hostBackendCommit],['页面',data.frontendVersion,data.frontendCommit]];
     const commit=value=>typeof value==='string'&&/^[a-f0-9]{7,40}$/.test(value)?value.slice(0,7):'未标记';
@@ -631,7 +635,7 @@ async function loadReleaseStatus({discoveryOnly=false}={}){
     appendDiskBackupStatus(target,data.diskBackup);
   }catch{
     if(request!==releaseStatusRequest||user!==currentUser)return;
-    desktopAvailable=false;
+    setDesktopAvailable(false);
     if(!discoveryOnly)target.textContent='版本信息暂不可用';
   }
 }
@@ -2532,6 +2536,9 @@ function handleFrame(frame, ws) {
       if(frame.operation==='set_context'&&frame.requestId===contextPending){contextPending=null;send({v:1,type:'get_stats'});}
       if (frame.operation === 'compact') send({ v: 1, type: 'get_stats' });
       return;
+    case 'desktop_request':
+      if(opened&&frame.sessionId===activeId)desktopPanel?.present(frame.request);
+      return;
     case 'answer_deliveries_changed':
       if(frame.sessionId===activeId){refreshSettledFiles();answerDeliveries.refresh(true);}
       return;
@@ -3213,7 +3220,7 @@ function slashItems() {
   const query = value.slice(1).toLowerCase();
   const mishuItems=mishuEnabled && currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
-  return [RESTART_COMMAND,SSHME_COMMAND,...(desktopAvailable?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','desktop','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
+  return [RESTART_COMMAND,SSHME_COMMAND,...mishuItems,...native,...commands.filter(c=>!['sshme','desktop','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
 function renderSlash() {
   const items = slashItems();
@@ -3245,15 +3252,8 @@ function renderSlash() {
     ui.slash.appendChild(row);
   });
 }
-function openDesktopCommand(){
-  if(!desktopAvailable){toast('当前 Host 未提供桌面连接');return;}
-  ui.prompt.value='';
-  ui.prompt.dispatchEvent(new Event('input'));
-  void desktopPanel.open();
-}
 function applySlash(command) {
   pendingSkillSend=null;
-  if(command===DESKTOP_COMMAND){openDesktopCommand();return;}
   ui.prompt.value = (command.invocation||'/' + command.name) + ' ';
   ui.slash.classList.add('hidden');
   ui.prompt.focus();
@@ -3719,10 +3719,6 @@ $('#composer').addEventListener('submit', (event) => {
   if(!opened && draftModelEngine() && !models){toast('正在加载模型和思考强度，请稍后发送');return;}
   const entered = ui.prompt.value.trim();
   pendingSkillSend=null;
-  if(/^\/desktop(?:\s|$)/i.test(entered)){
-    if(entered.toLowerCase()!=='/desktop'){toast('请单独输入 /desktop 连接设备，连接后再发送任务');return;}
-    openDesktopCommand();return;
-  }
   if(handleCodexSlash(entered))return;
   const text = codexSkillPrompt(entered);
   if(text===null)return;
@@ -3863,7 +3859,7 @@ const githubAccountManager=initGitHubAccounts({onOpen:()=>{closeBrandMenu();clos
   const task=currentTask(),project=workspaceState?.projects.find(p=>p.id===task?.projectId);
   return workspaceState?.capabilities?.taskGitHubAccounts&&task?.workspaceKind==='project'&&!task.archived&&project&&projectForge(project)==='gitea'?{id:task.id,name:sessionTitle(sessions.find(s=>s.id===task.id)||{id:task.id}),githubAccountId:task.githubAccountId}:null;
 },bindTask:async(id,accountId)=>{if(activeId!==id)throw Error('当前对话已切换，请刷新后再操作');await workspaceApi({action:'github_task_bind',id,accountId});await loadWorkspace();},bind:async(projectId,accountId)=>{await workspaceApi({action:'github_bind',projectId,accountId});await loadWorkspace();}});
-initRunners({onOpen:()=>{closeBrandMenu();closeSidebarOnMobile();},onDesktop:runnerId=>{
+initRunners({desktopAvailable,onOpen:()=>{closeBrandMenu();closeSidebarOnMobile();},onDesktop:runnerId=>{
   if(currentTask()?.workspaceKind!=='project'){toast('请先打开要使用测试机的 Work 对话');return;}
   void desktopPanel.open({purpose:'testing',runnerId});
 }});
@@ -3882,27 +3878,6 @@ const sshmePanel=initSshme({
   onOpen:()=>{closeBrandMenu();closeAgentMenu();closeSidebarOnMobile();ui.slash.classList.add('hidden');},
   isCurrent:context=>context.activeId===activeId&&context.user===currentUser&&context.epoch===taskSelectionEpoch&&context.text===ui.prompt.value.trim()&&connected&&!streaming&&!compacting&&!pendingOpenId&&!modelPending&&!contextPending,
   onReady:(prompt,_ctx,id)=>sendAssistance(prompt,id),
-  onDesktop:async(prompt,ctx,id,runnerId,requestId)=>{
-    // Reserve the task first. Do not enqueue a first prompt until the device and tools agree.
-    const same=()=>ctx.user===currentUser&&ctx.epoch===taskSelectionEpoch&&ctx.text===ui.prompt.value.trim()&&!document.hidden;
-    if(!ctx.activeId){
-      await openSession(null);
-      if(activeId!==id)return;
-    }
-    const waitForIdle=async()=>{
-      for(let n=0;n<300&&same()&&activeId===id;n++){
-        if(connected&&opened&&historyReady&&!pendingOpenId&&!modelPending&&!thinkingPending&&!thinkingToApply&&!speedPending&&!speedToApply&&!contextPending&&!contextToApply&&!streaming&&!compacting&&!takeoverBusy())return true;
-        await new Promise(resolve=>setTimeout(resolve,100));
-      }
-      if(same()&&activeId===id)toast('对话尚未就绪，协助请求没有发送，请重新确认');
-      return false;
-    };
-    if(!await waitForIdle()||!same())return;
-    await desktopPanel.open({purpose:'sshme',runnerId,onReady:async grant=>{
-      if(!await waitForIdle()||!same()||activeId!==id||!desktopPanel.ready(id,grant))return;
-      sendAssistance(prompt,requestId);
-    }});
-  },
 });
 
 const skillPanel=initSkills({

@@ -38,7 +38,9 @@ export function appendPluginVersions(target, plugins) {
         row.append(line);
       };
       if(desktop){
-        append('Host 内置 '+(plugin.installedVersion||'未知')+' · Codex');
+        const [major,minor]=String(plugin.installedVersion).split('.').map(Number);
+        const agents=major>0||major===0&&minor>=3?'Codex / Pi':'Codex';
+        append('Host 内置 '+(plugin.installedVersion||'未知')+' · '+agents);
         details.append(row);continue;
       }
       append('安装 '+(plugin.installedVersion||'未知')+' · 选用 '+(plugin.effectiveVersion||'—'));

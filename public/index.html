@@ -34,7 +34,7 @@
               <button id="speech-browser" class="brand-menu-item" type="button" hidden>在此浏览器播报</button>
               <button id="github-accounts-btn" class="brand-menu-item" type="button" role="menuitem">代码托管账号</button>
               <button id="backup-btn" class="brand-menu-item" type="button" role="menuitem">任务备份</button>
-              <button id="desktop-btn" class="brand-menu-item" type="button" role="menuitem">桌面设备</button>
+              <button id="desktop-btn" hidden class="brand-menu-item" type="button" role="menuitem">桌面设备</button>
               <button id="runners-btn" class="brand-menu-item" type="button" role="menuitem">配置测试服务器</button>
               <button class="brand-menu-item" id="create-sidebar-group" type="button" role="menuitem">新建分组</button>
               <button class="brand-menu-item" id="manage-sidebar-groups" type="button" role="menuitem">管理分组</button>
@@ -163,6 +163,13 @@
         </button>
 
         <div class="composer-wrap">
+          <div id="desktop-request" class="desktop-request" hidden>
+            <span id="desktop-message" role="status"></span>
+            <div class="desktop-actions" role="group" aria-labelledby="desktop-message">
+              <button type="button" class="btn small" id="desktop-decline">本次跳过</button>
+              <button type="button" class="btn small primary" id="desktop-review">选择窗口</button>
+            </div>
+          </div>
           <div class="goal-status" id="goal-status" hidden aria-label="持续目标">
             <span class="goal-label">持续目标 · <span id="goal-state" role="status" aria-live="polite"></span></span>
             <span id="goal-objective" class="goal-objective"></span><span id="goal-usage" class="goal-usage"></span>
@@ -475,6 +482,7 @@
       <p id="desktop-purpose" class="runner-help"></p>
       <label>已配对设备<select id="desktop-devices"></select></label>
       <label>本次权限<select id="desktop-access"><option value="view">仅查看</option><option value="control">允许操作</option></select></label>
+      <p id="desktop-receipt" hidden class="runner-help"></p>
       <p id="desktop-status" role="status" class="runner-help"></p>
       <div class="runner-form-foot">
         <button id="desktop-forget" type="button" class="btn small">解除配对</button>
@@ -488,13 +496,12 @@
       <form id="sshme-form" autocomplete="off">
         <div class="runner-fields">
           <label class="runner-wide">你的电脑系统<select id="sshme-platform"><option value="linux">Linux</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
-          <label class="runner-wide"><input id="sshme-desktop" type="checkbox">同时共享窗口（Windows，连接就绪后发送）</label>
           <label>SSH 地址<input id="sshme-host" required maxlength="253" placeholder="确认你的电脑 IP" /></label>
           <label>端口<input id="sshme-port" type="number" min="1" max="65535" value="22" required /></label>
           <label>用户名<input id="sshme-username" required maxlength="64" autocomplete="off" /></label>
           <label>密码<input id="sshme-password" type="password" maxlength="4096" autocomplete="new-password" /></label>
         </div>
-        <p class="runner-help">仅在当前对话显式输入 /sshme 并确认后，Agent 才会获知这台电脑的连接信息。支持 Windows、Linux 和 macOS；请先开启 SSH 服务（macOS 为“远程登录”）。连接与测试服务器独立，可在此修改或清除。</p>
+        <p class="runner-help">仅在当前对话显式输入 /sshme 并确认后，Agent 才会获知这台电脑的连接信息。支持 Windows、Linux 和 macOS；请先开启 SSH 服务（macOS 为“远程登录”）。需要操作窗口时会在本对话申请授权。</p>
         <div class="runner-form-foot"><span class="runner-help">密码不会发送给模型。</span><button id="sshme-forget" class="btn small" type="button" hidden>清除已保存连接</button><button id="sshme-connect" class="btn small primary" type="submit">保存连接并继续</button></div>
       </form>
       <p id="sshme-status" class="runner-help" role="status" aria-live="polite"></p>
