@@ -66,7 +66,10 @@ An at sign in a code block, including a PowerShell literal or an address,
 must allow the rest of the answer to render.
 
 Keep the [text and scheduling budgets](local-first-conversation-sync.md#display-and-resource-budgets).
-Streaming and large replies can use bounded text. Crossing the 8 KiB text
+Streaming and large replies can use bounded text. A completed assistant
+message up to 32 KiB of UTF-8 shares one sanitized Markdown rendering path,
+including when a [recent preview is restored](recent-native-history.md#inline-original-content).
+Larger replies use inline text navigation. Crossing the 8 KiB text
 boundary, including a link split between text pages, must leave a verified
 file reachable from its answer. This also covers explicit local Markdown links
 without an automatic delivery record. Resolve references incrementally or on

@@ -23,8 +23,8 @@ Handoff, context operations and other consumers explicitly requiring completenes
   and does not replace the live latest-message area. Live execution and prompt
   handling continue while the user reads older records. Switching conversations,
   accounts or display modes fences late responses.
-- Oversized entry content is visibly abbreviated with an authenticated download
-  of the original entry, never silently discarded or rendered as untrusted HTML.
+- A shortened entry is a preview. The authenticated original is readable inline
+  on the current page and earlier pages. Reading never requires a JSON download.
 - Display pages prove only their own native window, not a successful audit of the
   entire conversation. They must not replace durable history exports or claim a
   complete native history watermark. Existing verified indexed delivery remains
@@ -40,11 +40,41 @@ unknown instead of claiming a successful complete audit. A client returning to
 the non-window path re-enables audits; active execution events remain retained.
 An already running audit may finish, but cannot mark the suspended index current.
 
+## Inline original content
+
+Updated 2026-12-16 for [Server #128](https://github.com/awangs1986/pi-coffee-server/issues/128)
+and [answer rendering](answer-rendering.md). Keep the 40-item / 64 KiB display
+window. The Host may abbreviate an individual record once its serialized form
+including metadata exceeds 8 KiB. The preview carries an opaque content token.
+The authenticated `recent-content` endpoint continues to return one original
+entry in JSON for transport. The Browser displays the content in the message.
+
+- Only user and assistant previews near the viewport are read automatically.
+  Serialize reads per view and cap each automatic response at 64 KiB decoded
+  bytes, including chunked HTTP responses. Larger responses, tools and notes
+  can be read explicitly without an external viewer. Keep the control visible
+  without hover. No Observer support also leaves an explicit reading action.
+- Render completed assistant messages through 32 KiB of UTF-8 as sanitized
+  Markdown. Keep plain user text in bounded nodes. Larger originals keep
+  one replaceable 8 KiB text page, with jumps to the beginning and end.
+  A reader paging forward from the beginning can read the last portion
+  without duplicated text from the preceding page. Streaming, disposable
+  previews, the separate display index and tool/diff rendering retain their
+  existing bounds. Do not scan the entire transcript to restore one entry.
+- Keep the preview and distinguish preview copy until the original is loaded.
+  Only the full user text may enable regeneration or turn upload paths into
+  clickable files. Full copy preserves Markdown.
+  Keep verified file links, summary identity, reading position, and the draft.
+- Match the account, task, display mode, view, message id, kind, source key
+  when present and text prefix. Dropping a view cancels its outstanding reads.
+  A newer live revision wins. Missing or expired content must leave the preview
+  and a retry or reopen instruction. Reading must not dispatch an Agent command.
+
 ## Ownership and resource bounds
 
 The Agent interface exposes an optional display-page read, separate from
 getHistory. Host owns filtering, bounded entry slicing, pagination tokens and
-content downloads. Native cursor semantics remain in the adapter. Every read is
+individual content reads. Native cursor semantics remain in the adapter. Every read is
 scoped to the authenticated user and existing task; archived/removed/rebound tasks
 cannot reuse old page tokens. Random opaque tokens are kept in memory and bound
 to the originating HostSession, mode and native binding generation. A Host restart

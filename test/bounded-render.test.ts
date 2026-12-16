@@ -123,3 +123,32 @@ describe('UTF-8 view budgets', () => {
     for (const entry of view.entries) expect(bytes(entry.text)).toBeLessThanOrEqual(8192);
   });
 });
+
+it('reads a normal multi-byte long user message in full without making a single giant text node',()=>{
+ const text='原始问题\n'+'同步状态🐈'.repeat(1300)+'\n问题结尾';
+ const node=userBubble({text});
+ const body=node.querySelector('.bubble > .text')!;
+ expect(body.textContent===text).toBe(true);
+ expect(body.querySelector('[data-text-page]')).toBeNull();
+ for(const child of body.childNodes)expect(bytes(child.textContent!)).toBeLessThanOrEqual(8192);
+});
+
+it('jumps from the end of an oversized original to its beginning in one click and pages forward without missing characters',()=>{
+ const text='START '+'数据🌱'.repeat(7900)+' END';
+ const node=assistantNode({text});document.body.append(node);
+ const content=node.querySelector('.bounded-text-content')!;
+ const first=node.querySelector<HTMLButtonElement>('[data-text-page="first"]')!;
+ const next=node.querySelector<HTMLButtonElement>('[data-text-page="next"]')!;
+ expect(content.textContent?.endsWith(' END')).toBe(true);
+ expect(first).not.toBeNull();
+ first.click();
+ expect(first.disabled).toBe(true);
+ expect(content.textContent?.startsWith('START ')).toBe(true);
+ let seen=content.textContent!;
+ for(let i=0;i<20&&!next.disabled;i++){
+  next.click();
+  seen+=content.textContent;
+ }
+ expect(next.disabled).toBe(true);
+ expect(seen===text).toBe(true);
+});

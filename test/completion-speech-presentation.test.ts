@@ -81,3 +81,24 @@ it('cannot apply a retained newer brief to an identical older native reply after
  const olderPage={...old,node:assistantNode({text})};host.replaceChildren(olderPage.node);controller.apply([olderPage]);expect(olderPage.node.querySelector('.speech-summary')).toBeNull();
  const unknown={k:'assistant',text,node:assistantNode({text})};host.replaceChildren(unknown.node);controller.apply([unknown]);expect(unknown.node.querySelector('.speech-summary')).toBeNull();controller.close();host.remove();
 });
+
+it('keeps the expanded summary open when the original replaces a preview, without showing its speech JSON or duplicate file',async()=>{
+ const {updateAssistant}=await import('../public/render.js');
+ const text='Result '+ '字'.repeat(4500)+'\n\n[Report](../artifacts/out.md)\n\n```coffee-speech\n{"profile_version":"0.1.0","summary":"Ready."}\n```';
+ const item={sourceMessageKey:'native-message:r',answerDigest:syncDigest(text),summary:'Ready.',completionId:'c',profileVersion:'0.1.0'};
+ const renderAnswer=vi.fn((node:HTMLElement,value:string)=>updateAssistant(node,value,{done:true}));
+ const controller=createSpeechPresentation({request:async()=>({items:[item]}),context:()=>({user:'alice',id:'test'}),digest:syncDigest,storage:null,renderAnswer});
+ const entry={k:'assistant',sourceMessageKey:item.sourceMessageKey,contentDigest:item.answerDigest,contentTruncated:true,text:'Result',node:assistantNode({text:'Result',fileReferences:[{path:'../artifacts/out.md'}]})};
+ document.body.append(entry.node);
+ try{
+  await controller.refresh();controller.apply([entry]);
+  const details=entry.node.querySelector('details')!;
+  details.open=true;
+  entry.text=text;entry.contentTruncated=false;updateAssistant(entry.node,text,{done:true});
+  controller.apply([entry]);controller.apply([entry]);
+  expect(entry.node.querySelector('details')).toBe(details);expect(details.open).toBe(true);
+  expect(details.textContent?.includes('coffee-speech')).toBe(false);
+  expect(details.querySelectorAll('[data-workspace-path="../artifacts/out.md"]')).toHaveLength(1);
+  expect(renderAnswer).toHaveBeenCalledOnce();
+ }finally{controller.close();entry.node.remove();}
+});

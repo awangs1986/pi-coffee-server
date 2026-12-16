@@ -1362,3 +1362,129 @@ it('bounds a stalled Fork acceptance request and reconciles its original operati
  expect(fork.disabled).toBe(false);fork.click();document.getElementById('fork-confirm')!.click();await tick(15100);
  expect(aborted).toBe(true);expect(calls.map(c=>c.action)).toEqual(['preparation_start','preparation_get']);expect(calls[1].operationId).toBe(calls[0].operationId);
 });
+
+it('keeps a new native completion over a late recent-content response, including copy controls',async()=>{
+ const app=await setup('codex');
+ const ws=await app.select('a',[],true);
+ const gate=Promise.withResolvers<Response>();
+ const original=globalThis.fetch;
+ const reads=vi.fn((_signal:AbortSignal)=>gate.promise);
+ vi.stubGlobal('fetch',(url:any,opts:any)=>String(url).includes('/recent-content?')?reads(opts.signal):original(url,opts));
+ ws.receive({type:'history',sessionId:'a',recentPage:{olderCursor:null},entries:[
+   {kind:'assistant',id:'original',text:'PREVIEW',contentToken:'token'}
+ ]});
+ await tick();
+ thread().querySelector<HTMLButtonElement>('.recent-content')!.click();
+ expect(reads).toHaveBeenCalledOnce();
+ app.emit(ws,'a',{type:'message_completed',id:'original',text:'**FRESH**'});
+ await tick(100);
+ expect(reads.mock.calls[0][0].aborted).toBe(true);
+ gate.resolve(new Response(JSON.stringify({entry:{kind:'assistant',id:'original',text:'PREVIEW stale'}})));
+ await tick(100);
+ expect(thread().querySelector('strong')?.textContent).toBe('FRESH');
+ expect(thread().textContent).not.toMatch(/stale|复制预览|正在读取原文/);
+ expect(thread().querySelector('.recent-content')).toBeNull();
+});
+
+it('retrieves only the chosen recent entry, copies complete Markdown and never resends a user preview',async()=>{
+ const app=await setup('codex');
+ const ws=await app.select('a',[]);
+ const origFetch=globalThis.fetch;
+ const seen:string[]=[];
+ const userText='REQUEST '+'字'.repeat(4000)+' REQUEST_END';
+ const answer='REPLY '+'语'.repeat(5100)+'\n\n**END**\n\n[report](../artifacts/approved.md)';
+ const items=[{kind:'user',id:'u',text:userText},{kind:'assistant',id:'r',text:answer}];
+ const writeText=vi.fn().mockResolvedValue(undefined);
+ const prior=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+ try{
+  vi.stubGlobal('fetch',(url:any,init:any)=>{
+   if(!String(url).includes('/recent-content?'))return origFetch(url,init);
+   seen.push(String(url));
+   const entry=items.find(e=>e.id===new URL(String(url),'http://local').searchParams.get('token'));
+   return Promise.resolve(new Response(JSON.stringify({entry})));
+  });
+  ws.receive({type:'history',sessionId:'a',recentPage:{olderCursor:null},entries:items.map(item=>({...item,text:item.text.slice(0,256),contentToken:item.id}))});
+  await tick();
+  expect(thread().querySelector('.regen')).toBeNull();
+  const answerNode=thread().querySelector<HTMLElement>('.msg.assistant')!;
+  const copy=answerNode.querySelector<HTMLButtonElement>('.msg-tools button')!;
+  copy.click();await tick();
+  expect(writeText.mock.calls[0]?.[0]).toBe(answer.slice(0,256));
+  answerNode.querySelector<HTMLButtonElement>('.recent-content')!.click();
+  await tick(1250);
+  expect(seen).toEqual(['/api/conversations/a/recent-content?token=r']);
+  expect(answerNode.querySelector('strong')?.textContent).toBe('END');
+  expect(answerNode.querySelectorAll('[data-workspace-path="../artifacts/approved.md"]')).toHaveLength(1);
+  expect(copy.textContent).toBe('复制');
+  copy.click();
+  await tick();
+  expect(writeText.mock.calls[1]?.[0]===answer).toBe(true);
+  const user=thread().querySelector<HTMLButtonElement>('.msg.user .recent-content')!;
+  user.click();user.click();await tick();
+  expect(seen).toHaveLength(2);
+  expect(thread().querySelector('.msg.user .text')?.textContent===userText).toBe(true);
+  expect(allFrames.filter(f=>f.type==='prompt')).toHaveLength(0);
+  thread().querySelector<HTMLButtonElement>('.regen')!.click();await tick();
+  expect(allFrames.find(f=>f.type==='prompt')?.text===userText).toBe(true);
+ }finally{if(prior)Object.defineProperty(navigator,'clipboard',prior);else delete (navigator as any).clipboard;}
+});
+
+it('keeps a recent preview on a mismatched original and discards an outstanding retry on conversation switch',async()=>{
+ const app=await setup('codex');
+ const ws=await app.select('a',[]);
+ const gate=Promise.withResolvers<Response>();
+ const original=globalThis.fetch;
+ const reads:AbortSignal[]=[];
+ vi.stubGlobal('fetch',(url:any,opts:any)=>{
+  if(!String(url).includes('/recent-content?'))return original(url,opts);
+  reads.push(opts.signal);
+  if(reads.length===1)return Promise.resolve(new Response(JSON.stringify({entry:{kind:'assistant',id:'not-a',text:'Begin WRONG'}})));
+  return gate.promise;
+ });
+ ws.receive({type:'history',sessionId:'a',recentPage:{olderCursor:null},entries:[{kind:'assistant',id:'a',text:'Begin',contentToken:'token'}]});
+ await tick();
+ const expand=thread().querySelector<HTMLButtonElement>('.recent-content')!;
+ expand.click();await tick();
+ expect(thread().textContent).toContain('Begin');
+ expect(thread().textContent).not.toContain('WRONG');
+ expect(expand.textContent).toContain('重试');
+ expand.click();await tick();
+ await app.select('b',[{kind:'assistant',id:'a',text:'TARGET'}]);
+ expect(reads[1].aborted).toBe(true);
+ gate.resolve(new Response(JSON.stringify({entry:{kind:'assistant',id:'a',text:'Begin OUTDATED'}})));
+ await tick();
+ expect(thread().textContent).toContain('TARGET');
+ expect(thread().textContent).not.toContain('OUTDATED');
+ expect(allFrames.filter(f=>['prompt','abort'].includes(f.type))).toHaveLength(0);
+});
+
+it('drops a stale recent tool button when a newer native result arrives',async()=>{
+ const app=await setup('codex');const ws=await app.select('a',[],true);
+ ws.receive({type:'history',sessionId:'a',recentPage:{olderCursor:null},entries:[
+  {kind:'tool',id:'old',name:'read',result:'PREVIEW',contentToken:'t'}
+ ]});
+ await tick();
+ const card=thread().querySelector<HTMLDetailsElement>('.tool')!;
+ expect(card.querySelector('.recent-content')).not.toBeNull();
+ app.emit(ws,'a',{type:'tool_update',id:'old',status:'completed',name:'read',result:'FRESH'});
+ await tick(100);
+ card.open=true;card.dispatchEvent(new Event('toggle'));
+ expect(card.textContent).toContain('FRESH');
+ expect(card.querySelector('.recent-content')).toBeNull();
+});
+
+it('never offers a cut-off upload path and rebinds the full file list after the question is restored',async()=>{
+ const app=await setup('codex');const ws=await app.select('a',[]);
+ const original=globalThis.fetch;
+ const preview='Question\n\n[已上传到工作目录的文件]\n- ../attachments/rep';
+ const entry={kind:'user',id:'question',text:preview+'ort.pdf (10 KB)'};
+ vi.stubGlobal('fetch',(url:any,init:any)=>String(url).includes('/recent-content?')
+  ?Promise.resolve(new Response(JSON.stringify({entry}))):original(url,init));
+ ws.receive({type:'history',sessionId:'a',recentPage:{olderCursor:null},entries:[{...entry,text:preview,contentToken:'upload'}]});
+ await tick();
+ expect(thread().querySelector('.file-chip,#upload-log')).toBeNull();
+ thread().querySelector<HTMLButtonElement>('.recent-content')!.click();await tick();
+ expect(thread().querySelector('.file-chip')?.getAttribute('data-upload-path')).toBe('../attachments/report.pdf');
+ expect(thread().querySelector('#upload-log .upload-log-name')?.textContent).toContain('report.pdf');
+});

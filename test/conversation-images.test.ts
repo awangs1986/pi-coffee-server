@@ -19,11 +19,16 @@ it('keeps authored downloads outside the text budget and leaves fenced examples 
 
 it('keeps a file on the visible text page actionable after the initial reference batch fills',()=>{
  const first=Array.from({length:40},(_,i)=>'[output '+i+'](../artifacts/file-'+i+'.zip)').join('\n');
- const answer=assistantNode({id:'many',text:first+'\n'+'body '.repeat(4000)+'\n[final output](../artifacts/last.zip)'});
+ const rich=assistantNode({id:'many',text:first+'\n'+'body '.repeat(4000)+'\n[final output](../artifacts/last.zip)'});
+ expect(rich.querySelector('[data-workspace-path="../artifacts/file-39.zip"]')).not.toBeNull();
+ expect(rich.querySelector('[data-workspace-path="../artifacts/last.zip"]')?.textContent).toBe('final output');
+ const answer=assistantNode({id:'paged',text:first+'\n'+'body '.repeat(7600)+'\n[final output](../artifacts/last.zip)'});
  document.body.append(answer);
  expect(answer.querySelector('[data-workspace-path="../artifacts/last.zip"]')?.textContent).toBe('final output');
- answer.querySelector<HTMLButtonElement>('[data-text-page="previous"]')!.click();
- answer.querySelector<HTMLButtonElement>('[data-text-page="previous"]')!.click();
+ const previous=answer.querySelector<HTMLButtonElement>('[data-text-page="previous"]')!;
+ expect(previous.disabled).toBe(false);
+ for(let n=0;n<8&&!previous.disabled;n++)previous.click();
+ expect(previous.disabled).toBe(true);
  expect(answer.querySelector('[data-workspace-path="../artifacts/file-39.zip"]')).not.toBeNull();
 });
 

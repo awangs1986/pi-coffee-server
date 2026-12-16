@@ -10,7 +10,7 @@ import {mountOptionalSpeech} from './speech-bootstrap.js';
 import {initBackupControls} from './backup.js';
 import {CODEX_COMMANDS,parseCodexCommand} from './codex-commands.js';
 import {initGoalControls} from './goal-controls.js';
-import {recentHistoryPanel,addHistoryDownload} from './recent-history.js';
+import {recentHistoryPanel,createRecentContent} from './recent-history.js';
 import {isProcessEvent,isTranscriptEvent} from './display-events.js';
 import {createSocketHeartbeat} from './socket-heartbeat.js';
 import {CompletionReads,completionKey} from './completion-reads.js';
@@ -1003,7 +1003,9 @@ function askModal({ title, text, input, okLabel = '确定', danger = false }) {
 }
 
 // ---------- thread rendering ----------
+let recentContent;
 function resetThread({preserveQueue=false}={}) {
+  recentContent?.close();recentContent=undefined;
   lastUserText='';
   viewScheduler.setView(currentRenderView());
   pendingAssistantRenders.clear();pendingToolFills.clear();
@@ -1124,6 +1126,11 @@ const pendingAssistantRenders = new Set();
 let renderEntitySequence=0;
 function scheduleEntryRender(entry,tool=false,done=false){
   if(!entry)return;
+  if(entry.contentTruncated||entry.contentDigest){
+    recentContent?.finish(entry.node);
+    entry.contentTruncated=false;
+    delete entry.contentToken;delete entry.contentDigest;
+  }
   entry.renderId ||= `view-${++renderEntitySequence}`;
   entry.renderRevision=(entry.renderRevision||0)+1;
   const view=currentRenderView();
@@ -1156,16 +1163,74 @@ function historyDisplayEntry(item) {
     item.args?JSON.stringify(item.args,null,2):null,item.diff].filter(Boolean).join('\n')};
 }
 
+function rememberHistoryUploads(files){
+  if(!files.length)return;
+  const known=new Set(uploadLog.map(file=>file.path));
+  for(const {name,path,size,sizeText} of files){
+    if(known.has(path))continue;
+    known.add(path);
+    uploadLog.push({name,path,size,sizeText});
+  }
+}
+
+function attachRecentEntry(entry,item,older=false) {
+  if(!item.contentToken||!recentContent)return;
+  const original=entry.node,revision=entry.renderRevision;
+  entry.contentTruncated=true;
+  recentContent.attach(original,item,(full,auto)=>{
+    const stick=auto&&!older&&nearBottom();
+    const before=original.getBoundingClientRect();
+    const above=before.bottom<=ui.scroller.getBoundingClientRect().top;
+    entry.contentTruncated=false;
+    delete entry.contentToken;
+    if(item.kind==='assistant'){
+      entry.text=full.text;
+      updateAssistant(original,full.text,{done:true});
+      bindWorkspaceArtifacts([original]);
+      completionSpeech?.project([entry]);
+    }else if(item.kind==='user'){
+      const {text,files}=splitUploadedFilesText(full.text);
+      Object.assign(entry,{text,files,imageCount:full.imageCount});
+      entry.node=userBubble(entry);
+      original.replaceWith(entry.node);
+      refreshToolDownloadLinks(entry);
+      if(!older&&files.length){rememberHistoryUploads(files);renderUploadLogCard();}
+      if(!older&&entries.findLast(e=>e.k==='user')===entry){
+        lastUserText=text;addRegenerateButton();
+      }
+    }else if(item.kind==='tool'){
+      Object.assign(entry,{args:full.args,result:full.result||'',details:full.diff?{patch:full.diff}:undefined,done:true,error:!!full.isError});
+      fillToolCard(original,entry);
+      refreshToolDownloadLinks(entry);
+    }else{
+      entry.text=full.text||'';
+      entry.node=noteNode(entry);original.replaceWith(entry.node);
+    }
+    if(stick)scrollToEnd();
+    else if(above)ui.scroller.scrollTop+=entry.node.getBoundingClientRect().height-before.height;
+  },()=>entry.node===original&&entry.renderRevision===revision);
+}
+
+function renderOlderEntry(item){
+  const entry={...item,k:item.kind,contentTruncated:Boolean(item.contentToken)};
+  entry.node=item.kind==='user'?userBubble(entry):item.kind==='assistant'?speechAssistantNode(entry):
+    item.kind==='tool'?toolCard({...item,done:true}):noteNode(item);
+  attachRecentEntry(entry,item,true);
+  return entry.node;
+}
+
 function renderHistory(frame) {
   resetThread({preserveQueue:frame.displayRefresh===true});
   historyBatch=document.createDocumentFragment();
   const source=frame.entries||[];
   const pageId=activeId,pageUser=currentUser,pageSelection=taskSelectionEpoch,pageMode=displayMode;
   const pageCurrent=()=>activeId===pageId&&currentUser===pageUser&&taskSelectionEpoch===pageSelection&&displayMode===pageMode;
-  if(frame.recentPage)historyBatch.append(recentHistoryPanel({id:pageId,cursor:frame.recentPage.olderCursor,mode:pageMode,isCurrent:pageCurrent,
-    renderEntry:item=>item.kind==='user'?userBubble(item):item.kind==='assistant'?speechAssistantNode(item):item.kind==='tool'?toolCard({...item,done:true}):noteNode(item)}));
+  if(frame.recentPage){
+    recentContent=createRecentContent({id:pageId,isCurrent:pageCurrent});
+    historyBatch.append(recentHistoryPanel({id:pageId,cursor:frame.recentPage.olderCursor,mode:pageMode,isCurrent:pageCurrent,renderEntry:renderOlderEntry,releaseEntry:recentContent.finish}));
+  }
   lastUserText='';
-  for(let index=source.length-1;index>=0;index--)if(source[index].kind==='user'){lastUserText=splitUploadedFilesText(source[index].text||'').text;break;}
+  for(let index=source.length-1;index>=0;index--)if(source[index].kind==='user'){lastUserText=source[index].contentToken?'':splitUploadedFilesText(source[index].text||'').text;break;}
   historyPrefix=source.slice(0,-40).map(item=>({k:item.kind,text:item.text,name:item.name,result:item.result}));
   historyTruncated=Boolean(frame.truncated);
   if(historyPrefix.length){
@@ -1188,17 +1253,16 @@ function renderHistory(frame) {
     const length=Math.min(8192,String(item.kind==='tool'?item.result||'':item.text||'').length);
     if(length>visibleBudget)break;visibleBudget-=length;
     if (item.kind === 'user') {
-      const parsed = splitUploadedFilesText(item.text || '');
+      // A preview may end in the middle of an upload path.
+      const parsed = item.contentToken?{text:item.text||'',files:[]}:splitUploadedFilesText(item.text || '');
       pushUser(parsed.text, undefined, item.imageCount, parsed.files);
-      for (const f of parsed.files) {
-        if (!uploadLog.some((x) => x.path === f.path)) uploadLog.push({ name: f.name, size: f.size, sizeText: f.sizeText, path: f.path });
-      }
-      lastUserText = parsed.text || lastUserText;
+      rememberHistoryUploads(parsed.files);
+      lastUserText = item.contentToken?'':parsed.text || lastUserText;
     }
     else if (item.kind === 'assistant') nativeItems.set(item.id,pushAssistant(item.text || '',item));
     else if (item.kind === 'tool') nativeItems.set(item.id,pushTool({ name: item.name, args: item.args, result: item.result || '', done: true, error: Boolean(item.isError), details: item.diff ? { patch: item.diff } : undefined }));
     else if (item.kind === 'note') pushNote(item.text || '');
-    if(frame.recentPage&&entries.length>beforeCount)addHistoryDownload(entries.at(-1).node,{id:pageId,token:item.contentToken,isCurrent:pageCurrent});
+    if(frame.recentPage&&entries.length>beforeCount)attachRecentEntry(entries.at(-1),item);
   }
   // History groups are finished work: collapse them.
   for (const group of historyBatch.querySelectorAll('.activity')) { group.open = false; group.classList.remove('running'); }

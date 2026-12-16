@@ -85,17 +85,21 @@ export function renderBoundedText(container, raw, { maxBytes = TEXT_CHUNK_BYTES,
     const label = doc.createElement('span'); label.className = 'bounded-text-range';
     const buttons = {};
     state = { text, content, pages, label, buttons, start: 0, end: 0, tail: true, maxBytes, isCurrent };
-    for (const [action, title] of [['previous', '上一段'], ['next', '下一段'], ['latest', '最新内容']]) {
+    for (const [action, title] of [['first', '回到开头'], ['previous', '上一段'], ['next', '下一段'], ['latest', '最新内容']]) {
       const button = doc.createElement('button'); button.type = 'button'; button.className = 'msg-tool';
       button.dataset.textPage = action; button.textContent = title; buttons[action] = button;
       button.addEventListener('click', () => {
         if (boundedViews.get(container) !== state || !container.isConnected || !container.contains(content) || !state.isCurrent()) return;
-        if (action === 'previous' && state.start > 0) {
+        if (action === 'first') {
+          state.tail = false; paintTextPage(state, { start: 0 });
+        } else if (action === 'previous' && state.start > 0) {
           state.tail = false; paintTextPage(state, { end: state.start, tail: true });
         } else if (action === 'next' && state.end < state.text.length) {
           state.tail = false; paintTextPage(state, { start: state.end });
           state.tail = state.end === state.text.length;
-          if (state.tail) paintTextPage(state, { tail: true });
+          // A reader paging from the start needs only the final remainder.
+          // Returning to live output keeps the existing full tail window.
+          if (state.tail && !state.fromBeginning) paintTextPage(state, { tail: true });
         } else if (action === 'latest') { state.tail = true; paintTextPage(state, { tail: true }); }
       });
       pages.append(button);
@@ -111,16 +115,25 @@ export function renderBoundedText(container, raw, { maxBytes = TEXT_CHUNK_BYTES,
 
 function paintTextPage(state, options) {
   const slice = boundedTextSlice(state.text, { ...options, maxBytes: state.maxBytes });
+  if (state.tail) state.fromBeginning = false;
+  else if (slice.start === 0) state.fromBeginning = true;
   state.start = slice.start; state.end = slice.end; state.bytes = slice.bytes;
   // Preserve the text node itself for selection and cheap equal-page updates.
   if (state.content.textContent !== slice.text) state.content.textContent = slice.text;
   state.content.dataset.textStart = String(slice.start); state.content.dataset.textEnd = String(slice.end);
   state.pages.hidden = slice.start === 0 && slice.end === state.text.length;
-  state.buttons.previous.disabled = slice.start === 0;
+  state.buttons.first.disabled = state.buttons.previous.disabled = slice.start === 0;
   state.buttons.next.disabled = slice.end === state.text.length;
   state.buttons.latest.disabled = slice.end === state.text.length;
   state.label.textContent = `第 ${slice.start + 1}–${slice.end} / ${state.text.length} 字符 · 纯文本分页`;
   state.onPage?.(slice);
+}
+
+// The 8 KiB streaming page is a per-frame budget. A finished answer can
+// be rendered once as a complete Markdown document, within a separate cap.
+const FINAL_MESSAGE_BYTES=32*1024;
+function fitsFinalMessage(text){
+  return typeof text!=='string'||(text.length<=FINAL_MESSAGE_BYTES&&new TextEncoder().encode(text).byteLength<=FINAL_MESSAGE_BYTES);
 }
 
 function fitsRichText(text, maxBytes = TEXT_CHUNK_BYTES) {
@@ -231,11 +244,19 @@ export async function copyText(text) {
   }
 }
 
+const flashes=new WeakMap();
 export function flashButton(button, label = '已复制') {
-  const original = button.textContent;
+  const prior=flashes.get(button);
+  if(prior)clearTimeout(prior.timer);
+  const original = prior && button.textContent===prior.label ? prior.original : button.textContent;
   button.textContent = label;
   button.classList.add('done');
-  setTimeout(() => { button.textContent = original; button.classList.remove('done'); }, 1200);
+  const timer=setTimeout(() => {
+    flashes.delete(button);
+    if(button.textContent===label)button.textContent=original;
+    button.classList.remove('done');
+  }, 1200);
+  flashes.set(button,{timer,original,label});
 }
 
 // Delegated handler for code block copy buttons inside a container.
@@ -395,7 +416,13 @@ export function userBubble(entry) {
   const bubble = el('div', 'bubble');
   const text = el('div', 'text');
   if (fitsRichText(parsed.text)) text.textContent = parsed.text;
-  else renderBoundedText(text, parsed.text);
+  else if(fitsFinalMessage(parsed.text)){
+    for(let start=0;start<parsed.text.length;){
+      const part=boundedTextSlice(parsed.text,{start});
+      text.append(el('span','bounded-text-content',part.text));
+      start=part.end;
+    }
+  }else renderBoundedText(text, parsed.text);
   bubble.appendChild(text);
   if (parsed.files.length) bubble.appendChild(fileChips(parsed.files));
   if (entry.images && entry.images.length) {
@@ -430,9 +457,9 @@ export function userBubble(entry) {
 }
 
 export function showAnswerReferences(node, refs) {
-  const previous=node.querySelector(':scope > .answer-references');
-  if(!refs?.length){previous?.remove();return;}
   const body=node.querySelector('.body');
+  const previous=body.parentElement.querySelector(':scope > .answer-references');
+  if(!refs?.length){previous?.remove();return;}
   const present=new Set([...body.querySelectorAll('[data-workspace-path]')].map(el=>el.dataset.workspacePath));
   const group=el('div','answer-references');
   for(const ref of refs){
@@ -461,7 +488,7 @@ export function assistantNode(entry, { done = true, controls = true } = {}) {
   if (done || entry.status==='completed' || entry.done===true) setAnswerDeliveryKey(node,entry);
   const body = el('div', 'body');
   node.appendChild(body);
-  if (done && fitsRichText(entry.text)) body.innerHTML = renderMarkdown(entry.text || '').trimEnd();
+  if (done && fitsFinalMessage(entry.text)) body.innerHTML = renderMarkdown(entry.text || '').trimEnd();
   else if(done)showBoundedAnswer(node,body,entry.text||'');
   else renderBoundedText(body, entry.text || '');
   if(entry.fileReferences?.length)showAnswerReferences(node,entry.fileReferences);
@@ -481,7 +508,8 @@ export function updateAssistant(node, text, { done = false, isCurrent = () => tr
   node.dataset.messageComplete=String(done);
   const body = node.querySelector('.body');
   if (!body) return;
-  if (done && fitsRichText(text)) {
+  if (done && fitsFinalMessage(text)) {
+    body.parentElement.querySelector(':scope > .answer-references')?.remove();
     boundedViews.delete(body);
     body.innerHTML = renderMarkdown(text || '');
   } else if(done)showBoundedAnswer(node,body,text||'',isCurrent);

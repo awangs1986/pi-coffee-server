@@ -2,6 +2,7 @@
 // text in a transcript is never sufficient authorization to fold an answer.
 export function createSpeechPresentation({request,context,digest,storage=globalThis.sessionStorage,onChange=()=>{},onReplay=()=>{},renderAnswer=()=>{}}){
  const cache=new Map(),expanded=new Map();let closed=false,pending=null,generation=0;
+ const foldedPreviews=new WeakSet();
  const scope=()=>{const value=context();return value?.user&&value?.id?JSON.stringify([value.user,value.id]):null;};
  const remember=(key,value)=>{expanded.delete(key);expanded.set(key,value);while(expanded.size>100)expanded.delete(expanded.keys().next().value);try{storage?.setItem('coffee.speech-expansion.v1',JSON.stringify([...expanded]));}catch{/* Optional disposable UI state. */}};
  try{for(const pair of JSON.parse(storage?.getItem('coffee.speech-expansion.v1')||'[]').slice(-100))if(Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='boolean')expanded.set(pair[0],pair[1]);}catch{/* A damaged cache is a miss. */}
@@ -36,14 +37,16 @@ export function createSpeechPresentation({request,context,digest,storage=globalT
     }
     continue;
    }
-   if(node.dataset.speechCompletionId){node.dataset.speechCompletionId=item.completionId;const existing=node.querySelector('.speech-summary');if(existing)existing.textContent=item.summary;continue;}
-   const scroller=node.closest('[data-speech-scroller]'),top=scroller?.scrollTop,atTail=scroller&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<80;
-   const expansionKey=JSON.stringify([key,item.answerDigest]);
-   // Strip only the authenticated envelope of an untruncated complete answer.
-   if(!entry.contentTruncated&&typeof entry.text==='string'){
+   // A preview can already be folded when its original arrives. Strip the
+   // authenticated envelope exactly once without replacing the open details.
+   if(entry.contentTruncated)foldedPreviews.add(node);
+   else if(typeof entry.text==='string'&&(foldedPreviews.delete(node)||!node.dataset.speechCompletionId)){
     const match=/\n?\n?```coffee-speech\s*\n([\s\S]*?)\n```\s*$/.exec(entry.text);
     try{const envelope=match&&JSON.parse(match[1]);if(envelope?.profile_version===item.profileVersion&&envelope.summary?.trim()===item.summary)renderAnswer(node,entry.text.slice(0,match.index).trimEnd());}catch{/* Invalid envelopes stay intact. */}
    }
+   if(node.dataset.speechCompletionId){node.dataset.speechCompletionId=item.completionId;const existing=node.querySelector('.speech-summary');if(existing)existing.textContent=item.summary;continue;}
+   const scroller=node.closest('[data-speech-scroller]'),top=scroller?.scrollTop,atTail=scroller&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<80;
+   const expansionKey=JSON.stringify([key,item.answerDigest]);
    const summary=document.createElement('div');summary.className='speech-summary';summary.style.whiteSpace='pre-wrap';summary.textContent=item.summary;
    const replay=document.createElement('button');replay.type='button';replay.className='msg-tool speech-replay';replay.textContent='重播摘要';const replayId=context().id;replay.onclick=event=>{event.stopPropagation();if(scope()===key&&node.isConnected)onReplay(replayId,item.completionId);};
    const details=document.createElement('details');details.className='speech-full-information';details.open=expanded.get(expansionKey)===true;

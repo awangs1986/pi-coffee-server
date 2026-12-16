@@ -172,6 +172,11 @@ Codex supplies its native item ID. Preserve that key through native history,
 indexed/recent pages, live rendering and the bounded browser display cache. It is
 Host/display metadata and must never be added to the fixed Skill prompt.
 
+When a [recent preview](recent-native-history.md#inline-original-content)
+is already folded, loading the original keeps the same summary and expansion
+state. Apply authenticated envelope handling to the newly available full
+answer once, keeping Markdown and file links without duplicate controls.
+
 An answer digest alone cannot identify a turn, including after cache expiry or
 when viewing only an older history page. Missing, mismatched or ambiguous native
 identity retains the ordinary complete answer instead of guessing a summary or

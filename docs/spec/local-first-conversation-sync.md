@@ -96,7 +96,10 @@ page-memory drafts and old synchronization work immediately.
 
 Initial budgets are implementation guardrails, not measured hardware SLOs:
 
-- Latest page: 40 records / 64 KiB; individual displayed text block: 8 KiB UTF-8
+- Latest transport page: 40 records / 64 KiB. Individual streaming and plain-text
+  blocks: 8 KiB UTF-8. A [completed message](recent-native-history.md#inline-original-content)
+  may render up to 32 KiB inline after a scoped read. This does not enlarge
+  the stored preview, stream, index or history transport page.
 - Older-page view: small bounded buffer, demand loaded near the top, stable anchor
   restored while older records are inserted; late size changes use ResizeObserver
 - Render scheduler: 4 ms frame target, coalesced dirty entity jobs, explicit

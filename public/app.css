@@ -380,6 +380,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .msg-tool { color: var(--text-3); border-color: transparent; }
 .msg-tool:hover { background: var(--bg-subtle); color: var(--text); }
 .msg-tool.done { color: var(--ok); }
+.msg .msg-tools:has(.recent-content) { opacity: 1; flex-wrap: wrap; }
+.recent-content { color: var(--text); background: var(--bg-subtle); border-color: var(--border); }
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .thumbs img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
 .thumbs-note { margin-top: 6px; font-size: 12px; color: var(--text-3); }
