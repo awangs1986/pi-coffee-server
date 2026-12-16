@@ -611,24 +611,29 @@ function resetReleaseStatus() {
   closeBrandMenu();
 }
 
-async function loadReleaseStatus(){
+async function loadReleaseStatus({discoveryOnly=false}={}){
   const target=$('#release-status');if(!target)return;
   const request=++releaseStatusRequest,user=currentUser;
-  target.textContent='版本查询中…';target.removeAttribute('title');
+  if(!discoveryOnly){target.textContent='版本查询中…';target.removeAttribute('title');}
   try{
     const response=await fetch('/api/release',{cache:'no-store',signal:AbortSignal.timeout(3000)});
     if(!response.ok)throw Error('Unavailable');const data=await response.json();
     if(request!==releaseStatusRequest||user!==currentUser)return;
+    desktopAvailable=Array.isArray(data.hostPlugins)&&data.hostPlugins.some(p=>p?.name==='@pi-coffee/desktop-runner'&&p.state==='selected');
+    if(discoveryOnly)return;
     const versions=[['Web',data.webVersion,data.webBackendCommit],['Host',data.hostVersion,data.hostBackendCommit],['页面',data.frontendVersion,data.frontendCommit]];
     const commit=value=>typeof value==='string'&&/^[a-f0-9]{7,40}$/.test(value)?value.slice(0,7):'未标记';
     target.replaceChildren(...versions.map(([name,version,sha])=>{
       const row=document.createElement('div');row.textContent=name+' '+(typeof version==='string'&&/^(0|[1-9]\d{0,6})\.\d{2}$/.test(version)?'v'+version:'未标记')+' · '+commit(sha);return row;
     }));
     target.title=versions.map(([name,,sha])=>name+' '+commit(sha)).join('\n');
-    desktopAvailable=Array.isArray(data.hostPlugins)&&data.hostPlugins.some(p=>p?.name==='@pi-coffee/desktop-runner'&&p.state==='selected');
     appendPluginVersions(target,data.hostPlugins);
     appendDiskBackupStatus(target,data.diskBackup);
-  }catch{if(request===releaseStatusRequest&&user===currentUser)target.textContent='版本信息暂不可用';}
+  }catch{
+    if(request!==releaseStatusRequest||user!==currentUser)return;
+    desktopAvailable=false;
+    if(!discoveryOnly)target.textContent='版本信息暂不可用';
+  }
 }
 
 // ---------- Agent settings menu ----------
@@ -1903,7 +1908,7 @@ async function whoAmI(epoch, signal) {
     const previousUser=currentUser,previousId=activeId;
     backupControls.close();
     currentUser = typeof info.user==='string' ? info.user : info.user?.id ? 'gitea-'+info.user.id : null;
-    if(previousUser!==currentUser){resetReleaseStatus();if(currentUser)void loadReleaseStatus();}
+    if(previousUser!==currentUser){resetReleaseStatus();if(currentUser)void loadReleaseStatus({discoveryOnly:true});}
     if(previousUser!==currentUser && disposeFilePreview)closeWorkspaceDetail();
     if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();clearPromptReceiptStatus();resetThread();}
     if(previousUser!==currentUser)restoreFirstPrompts();
