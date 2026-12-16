@@ -1488,3 +1488,17 @@ it('never offers a cut-off upload path and rebinds the full file list after the 
  expect(thread().querySelector('.file-chip')?.getAttribute('data-upload-path')).toBe('../attachments/report.pdf');
  expect(thread().querySelector('#upload-log .upload-log-name')?.textContent).toContain('report.pdf');
 });
+
+it('does not advertise the legacy desktop command to a web-only upgrade with an older Host',async()=>{
+ const app=await setup('codex');
+ await app.select('a');
+ draft('/desk');await tick();
+ expect(document.querySelector('#slash')?.textContent).not.toContain('/desktop');
+ draft('/desktop');document.querySelector<HTMLFormElement>('#composer')!.requestSubmit();await tick();
+ expect(prompt().value).toBe('/desktop');
+ expect(allFrames.filter(frame=>frame.type==='prompt')).toHaveLength(0);
+ app.network.release.hostPlugins=[{name:'@pi-coffee/desktop-runner',state:'selected',installedVersion:'0.1.1'}];
+ document.querySelector<HTMLButtonElement>('#brand-menu-btn')!.click();await tick();
+ draft('/desk');await tick();
+ expect(document.querySelector('#slash')?.textContent).toContain('/desktop');
+});

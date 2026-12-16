@@ -599,8 +599,9 @@ function toggleBrandMenu() {
   ui.brandBtn?.setAttribute('aria-expanded', 'true');
 }
 
-let releaseStatusRequest=0;
+let releaseStatusRequest=0,desktopAvailable=false;
 function resetReleaseStatus() {
+  desktopAvailable=false;
   releaseStatusRequest++;
   const target = $('#release-status');
   if (target) {
@@ -624,6 +625,7 @@ async function loadReleaseStatus(){
       const row=document.createElement('div');row.textContent=name+' '+(typeof version==='string'&&/^(0|[1-9]\d{0,6})\.\d{2}$/.test(version)?'v'+version:'未标记')+' · '+commit(sha);return row;
     }));
     target.title=versions.map(([name,,sha])=>name+' '+commit(sha)).join('\n');
+    desktopAvailable=Array.isArray(data.hostPlugins)&&data.hostPlugins.some(p=>p?.name==='@pi-coffee/desktop-runner'&&p.state==='selected');
     appendPluginVersions(target,data.hostPlugins);
     appendDiskBackupStatus(target,data.diskBackup);
   }catch{if(request===releaseStatusRequest&&user===currentUser)target.textContent='版本信息暂不可用';}
@@ -1901,7 +1903,7 @@ async function whoAmI(epoch, signal) {
     const previousUser=currentUser,previousId=activeId;
     backupControls.close();
     currentUser = typeof info.user==='string' ? info.user : info.user?.id ? 'gitea-'+info.user.id : null;
-    if(previousUser!==currentUser)resetReleaseStatus();
+    if(previousUser!==currentUser){resetReleaseStatus();if(currentUser)void loadReleaseStatus();}
     if(previousUser!==currentUser && disposeFilePreview)closeWorkspaceDetail();
     if(previousUser!==currentUser){goalControls.reset();completionSpeech?.scopeChanged();displayMode="compact";conversationRepository.setDisplayMode(displayMode);displaySaving=false;models=null;modelPreview=null;capabilities=null;sidebarOrder.clear();if(previousUser!==null){clearPreviews();clearAttachmentDrafts();ui.prompt.value='';workspaceRequestSeq++;workspaceState=null;sessions=[];closeMenu();sidebarDragId=null;ui.sessionList.replaceChildren();renderSessionList();}else recentConversations.clear();clearExtensionUi();uiDrafts.clear();promptOutbox.clear();clearPromptReceiptStatus();resetThread();}
     if(previousUser!==currentUser)restoreFirstPrompts();
@@ -3206,7 +3208,7 @@ function slashItems() {
   const query = value.slice(1).toLowerCase();
   const mishuItems=mishuEnabled && currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
-  return [RESTART_COMMAND,SSHME_COMMAND,...((opened?engine:draftModelEngine())==='codex'?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
+  return [RESTART_COMMAND,SSHME_COMMAND,...(desktopAvailable&&native.length?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
 function renderSlash() {
   const items = slashItems();
@@ -3239,6 +3241,7 @@ function renderSlash() {
   });
 }
 function openDesktopCommand(){
+  if(!desktopAvailable){toast('当前 Host 未提供桌面连接');return;}
   ui.prompt.value='';
   ui.prompt.dispatchEvent(new Event('input'));
   void desktopPanel.open();
