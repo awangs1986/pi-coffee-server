@@ -219,6 +219,7 @@ export class DesktopBridge {
        g.pending||tool==='run'&&g.access!=='control')return Promise.resolve({status:'refused'});
     return new Promise<Result>(resolve=>{
       const id=randomUUID();
+      const sentAt=performance.now();
       const timeout=setTimeout(()=>this.revoke(g),18000);
       const cancel=()=>this.revoke(g);
       res.once('close',cancel);
@@ -226,6 +227,13 @@ export class DesktopBridge {
         delete g.pending;
         clearTimeout(timeout);
         res.off('close',cancel);
+        const elapsed=Math.round(performance.now()-sentAt);
+        const timing=result.timing as Record<string,unknown>|undefined;
+        const device=timing?.deviceMs;
+        if(typeof device==='number'&&Number.isFinite(device)&&device>=0){
+          result.timing={...timing,roundTripMs:elapsed,transportAndUploadMs:elapsed>=device?elapsed-device:null,
+            inferenceMs:null,feedbackMs:null};
+        }
         resolve({...result,id});
       }};
       g.link.ws.send(JSON.stringify({type:'call',epoch:g.link.epoch,grant:g.id,id,tool,args}));

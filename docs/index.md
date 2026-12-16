@@ -203,7 +203,8 @@ Issues carry scope, status and acceptance evidence; checked-in code and tests ca
 
 - Session environment and consent guidance: [contract](spec/session-environment.md), [Server #16](https://github.com/awangs1986/pi-coffee-server/issues/16).
 
-- Server 1.33 · [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built-in bridge, Windows companion, native tool readiness and local batch verification. Explicit activation and per-window grants required.
+- Server 1.34 · [实时感知与游戏测试](spec/desktop-realtime.md) · [#195](https://github.com/awangs1986/pi-coffee-server/issues/195) · [验收与限制](reviews/desktop-realtime-20261216.md). Windows companion 0.2.0, source candidate. No production activation.
+- Server 1.33 baseline · [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built-in bridge, Windows companion, native tool readiness and local batch verification. Explicit activation and per-window grants required.
 
 - SSHME assistance on the Web user’s computer: [contract](spec/sshme.md), [Server #17](https://github.com/awangs1986/pi-coffee-server/issues/17).
 
