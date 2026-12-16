@@ -1,5 +1,7 @@
 # Desktop Runner：远程连接，目标机批量执行
 
+**1.36 更新**　[内置 Computer Use](computer-use-core.md) 统一 Codex 与 Pi 的按需发现、SSHME 和测试机接入、授权及停止。下文中需手动开启桌面模式的旧流程仅供历史对照。
+
 2026-12-16 · Server 1.35 / 设备助手 0.2.1 源码候选。**内置但默认不监听，启用和部署是独立操作。** [安装、指纹核对和停止](../../packages/desktop-runner/README.md) · [设备包](https://github.com/awangs1986/pi-coffee/tree/main/packages/desktop-runner) · [调研](../research/desktop-runner-20261215.md)。
 
 ## 0. 当前交付范围

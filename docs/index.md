@@ -203,6 +203,7 @@ Issues carry scope, status and acceptance evidence; checked-in code and tests ca
 
 - Session environment and consent guidance: [contract](spec/session-environment.md), [Server #16](https://github.com/awangs1986/pi-coffee-server/issues/16).
 
+- Server 1.36 · [内置 Computer Use](spec/computer-use-core.md) · [#182](https://github.com/awangs1986/pi-coffee-server/issues/182) / #203–#207 · Codex and Pi, Windows companion 0.3.0. Source candidate.
 - Server 1.35 · [统一桌面操作与同机核验](spec/desktop-routing.md) · SSHME, test computers, Codex native discovery, Pi and MCP. Windows 0.2.1 source candidate.
 - Server 1.34 · [实时感知与游戏测试](spec/desktop-realtime.md) · [#195](https://github.com/awangs1986/pi-coffee-server/issues/195) · [验收与限制](reviews/desktop-realtime-20261216.md). Windows companion 0.2.0, source candidate. No production activation.
 - Server 1.33 baseline · [Desktop Runner for Codex](spec/desktop-runner.md) · [setup](../packages/desktop-runner/README.md) · [research](research/desktop-runner-20261215.md). Built-in bridge, Windows companion, native tool readiness and local batch verification. Explicit activation and per-window grants required.
