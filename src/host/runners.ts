@@ -28,6 +28,41 @@ export class RunnerManager {
  readonly configPath:string;
  private writes:Promise<unknown>=Promise.resolve();
  private testing=false;
+ private changes=0;
+ private prepared?:{id:string;length:number;digest:string;until:number;target:string;desktop:boolean;generation:number};
+ private revision(row:Runner|undefined){return createHash('sha256').update(JSON.stringify(row??null)).digest('hex');}
+ async matchDesktop(id:string,marker:string){
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(marker))throw Error('无效的桌面关联');
+  const target=async()=>this.serial(async()=>(await this.rows()).find(r=>r.id===id));
+  const row=await target();
+  if(row?.platform!=='windows')throw Error('请确认所选 Windows 连接');
+  const revision=this.revision(row),generation=this.changes;
+  const current=async()=>this.revision(await target())===revision&&generation===this.changes;
+  const result=await this.run(id,{kind:'exec',environment:'windows',checkDesktop:true,
+   command:String.raw`if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA '.coffee-desktop/${marker}') -PathType Leaf) { Write-Output 'coffee-desktop-match' }`});
+  if(result.code!==0||result.stdout.trim()!=='coffee-desktop-match'||!await current())throw Error('共享窗口与所选 SSH 电脑或用户不一致，请重新确认');
+  return current;
+ }
+ async assistance(id:string,text:string,requestId?:string){
+  const manager=this.conversations.get(id),prepared=manager?.prepared;
+  const tagged=requestId?.startsWith('web-sshme-');
+  const expired=()=>Error('协助请求已过期或目标已变，请重新确认 /sshme');
+  if(!manager||!prepared||tagged&&prepared.id!==requestId){
+   if(tagged)throw expired();
+   return;
+  }
+  // Only the attachment manifest may follow the exact Host-prepared prompt.
+  const suffix=text.slice(prepared.length);
+  if((suffix&&!suffix.startsWith('\n\n[已上传到工作目录的文件]\n'))||
+     prepared.digest!==createHash('sha256').update(text.slice(0,prepared.length)).digest('hex')){
+   if(tagged)throw expired();
+   return;
+  }
+  const row=await manager.serial(async()=>(await manager.rows())[0]);
+  if(manager.prepared!==prepared||prepared.generation!==manager.changes||prepared.until<Date.now()||manager.revision(row)!==prepared.target)throw expired();
+  if(tagged)manager.prepared=undefined;
+  return {desktop:prepared.desktop};
+ }
  private cliRefreshed=false;
  private readonly conversations=new Map<string,RunnerManager>();
  constructor(root:string,private readonly purpose:'testing'|'sshme'='testing'){this.root=resolve(root);this.configPath=join(this.root,'runners.json');}
@@ -87,7 +122,10 @@ export class RunnerManager {
    const target=JSON.stringify({id:row.id,host:row.host,port:row.port,username:row.username,platform:row.platform});
    const platform=row.platform==='macos'?'macOS':row.platform==='linux'?'Linux':'Windows';
    const execution=row.platform==='windows'?`Use PowerShell for Windows; WSL is optional and was ${tested.wslReady?'available':'not ready'} during the connection test.`:`Use this ${platform} computer's native POSIX shell through SSH; omit the CLI --env option.`;
-   return {prompt:`Remote assistance request: ${input.request.trim()}\n\n[SSHME remote assistance]\nThe target is the Web user's ${platform} computer, not your Linux Host. The user confirmed this SSH target: ${target}.\n${pointer}\nRead that configuration and use its CLI with this runner ID; verify the saved endpoint still matches the confirmed target before each operation, and ask the user if it changed. Perform this request on that remote computer, not on the Host. ${execution} Keep passwords out of messages and command arguments. The user authorized the requested assistance, not unrelated changes.`,message:tested.message};
+   const prompt=`Remote assistance request: ${input.request.trim()}\n\n[SSHME remote assistance]\nThe target is the Web user's ${platform} computer, not your Linux Host. The user confirmed this SSH target: ${target}.\n${pointer}\nRead that configuration and use its CLI with this runner ID; verify the saved endpoint still matches the confirmed target before each operation, and ask the user if it changed. Perform this request on that remote computer, not on the Host. ${execution} Keep passwords out of messages and command arguments. The user authorized the requested assistance, not unrelated changes.`;
+   const requestId='web-sshme-'+randomUUID();
+   this.prepared={id:requestId,length:prompt.length,generation:this.changes,digest:createHash('sha256').update(prompt).digest('hex'),until:Date.now()+600000,target:this.revision(row),desktop:input.desktop===true};
+   return {prompt,requestId,message:tested.message};
   }
   if(input.action==='test'){
    if(this.testing)throw new Error('A connection test is already running');this.testing=true;
@@ -108,7 +146,7 @@ export class RunnerManager {
    const rows=await this.rows();
    if(input.action==='delete'){
     const row=rows.find(r=>r.id===input.id);if(!row)throw new Error('Unknown runner');
-    await this.persist(rows.filter(r=>r.id!==row.id));if(row.credentialFile)await rm(row.credentialFile,{force:true});return {ok:true};
+    await this.persist(rows.filter(r=>r.id!==row.id));this.changes++;if(row.credentialFile)await rm(row.credentialFile,{force:true});return {ok:true};
    }
    const value=validate(input.runner),r=input.runner as Record<string,unknown>;
    if(this.purpose==='testing'&&value.platform!=='windows')throw new Error('请配置 Windows 电脑；Linux 通过这台电脑的 WSL 运行');
@@ -127,7 +165,7 @@ export class RunnerManager {
    const row:Runner={id,...value,...(credentialFile?{credentialFile}:{})};
    try{
     if(replacement)await this.atomic(replacement,String(r.password));
-    await this.persist([...rows.filter(item=>item.id!==id),row]);
+    await this.persist([...rows.filter(item=>item.id!==id),row]);this.changes++;
    }catch(error){if(replacement)await rm(replacement,{force:true});throw error;}
    if(existing?.credentialFile&&existing.credentialFile!==credentialFile)await rm(existing.credentialFile,{force:true});
    return {runner:view(row)};

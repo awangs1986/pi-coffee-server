@@ -30,6 +30,13 @@ createInterface({input:process.stdin}).on('line',async line=>{
  if(m.method==='authenticate'){
   if(antigravity)process.exit(3);if(process.env.FIXTURE_GROK&&(m.params.methodId!=='cached_token'||m.params._meta?.headless!==true))process.exit(3);send({id:m.id,result:{}});return;}
  if(m.method==='session/new'){id=randomUUID();await mkdir(root,{recursive:true});await writeFile(join(root,id+'.json'),'[]');send({id:m.id,result:{sessionId:id,...config()}});return;}
+ if(m.method==='session/load'&&process.env.FIXTURE_DESKTOP==='on'){
+  const server=m.params.mcpServers?.[0];
+  const fields=server?.env?.map(pair=>pair.name).sort().join(',');
+  if(server?.name!=='coffee_desktop'||fields!=='COFFEE_DESKTOP_ACCESS,COFFEE_DESKTOP_TOKEN,COFFEE_DESKTOP_URL'||
+    JSON.stringify(server.args).includes('fixture-only-grant')){send({id:m.id,error:{code:-32602,message:'Invalid MCP configuration'}});return;}
+  update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Do not duplicate history'}});
+ }
  if(m.method==='session/load'){id=m.params.sessionId;try{rows=JSON.parse(await readFile(join(root,id+'.json'),'utf8'));for(const r of rows)update(r);send({id:m.id,result:config()});}catch{send({id:m.id,error:{code:-32000,message:'Missing native session'}});}return;}
  if(m.method==='session/set_config_option'&&antigravity){
   if(m.params.configId==='model'){currentModel=m.params.value;currentEffort='medium';}

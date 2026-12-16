@@ -69,7 +69,7 @@ import { compactionNotice, isContextError } from './context-status.js';
 
 
 let taskSelectionEpoch=0;
-let sshmeDraftId=null,desktopPanel;
+let sshmeDraftId=null,desktopPanel,sshmeRequestId;
 let creationRequest = (()=>{try{return JSON.parse(sessionStorage.getItem('coffee.pending-creation'));}catch{return null;}})();
 let preparingCreation=null;
 function saveCreation(){if(creationRequest)sessionStorage.setItem('coffee.pending-creation',JSON.stringify(creationRequest));else sessionStorage.removeItem('coffee.pending-creation');}
@@ -649,7 +649,7 @@ function flushFirstPrompt() {
   const q=queuedPrompt;queuedPrompt=null;
   const draft=ui.prompt.value,laterImages=attachments.filter(image=>!q.images?.includes(image));
   const files=completedUploads();
-  if(submitPrompt(q.text || (files.length ? '（附件）' : '（图片）'),q.images)===false){queuedPrompt=q;restoreQueuedPrompt();}
+  if(submitPrompt(q.text || (files.length ? '（附件）' : '（图片）'),q.images,q.sshmeId)===false){queuedPrompt=q;restoreQueuedPrompt();}
   else {ui.prompt.value=draft;attachments=laterImages;renderAttachments();autoGrow();refreshComposer();}
 }
 function sourceLabel(source) {
@@ -3213,7 +3213,7 @@ function slashItems() {
   const query = value.slice(1).toLowerCase();
   const mishuItems=mishuEnabled && currentTask()?.engine==='codex'?[{name:'mishu-setup',invocation:'/mishu-setup',description:'配置 MISHU 联系对象与权限',source:'web'},{name:'mishu-tasks',invocation:'/mishu-tasks',description:'查看 MISHU 跟踪事实',source:'web'},{name:'mishu',invocation:'/mishu',description:'查看秘书身份和当前状态',source:'web'},{name:'mishu-disable',invocation:'/mishu-disable',description:'停用秘书协调',source:'web'}]:[];
   const native=(opened?engine:draftModelEngine())==='codex'?CODEX_COMMANDS:[];
-  return [RESTART_COMMAND,SSHME_COMMAND,...(desktopAvailable&&native.length?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
+  return [RESTART_COMMAND,SSHME_COMMAND,...(desktopAvailable?[DESKTOP_COMMAND]:[]),...mishuItems,...native,...commands.filter(c=>!['sshme','desktop','restart',...native.map(n=>n.name)].includes(c.name.toLowerCase()))].filter((c) => c.name.toLowerCase().startsWith(query) || (c.source==='skill' && c.name.replace(/^.*:/,'').toLowerCase().startsWith(query)));
 }
 function renderSlash() {
   const items = slashItems();
@@ -3741,7 +3741,7 @@ $('#composer').addEventListener('submit', (event) => {
   if (activeUploadsBusy || uploads.some(u=>u.state==='failed')) { toast('请等待原始附件上传成功，或移除失败附件'); return; }
   const images = attachments.slice();
   if(draftFiles.length){
-    queuedPrompt={text,images};
+    queuedPrompt={text,images,sshmeId:sshmeRequestId};
     const pending=draftFiles;draftFiles=[];
     ui.prompt.value='';autoGrow();refreshComposer();
     void uploadFiles(pending).then(()=>flushFirstPrompt());
@@ -3751,7 +3751,7 @@ $('#composer').addEventListener('submit', (event) => {
   if (!opened) {
     // First message of a brand-new conversation: (re)use the in-flight open
     // and send once `history` confirms the Session.
-    queuedPrompt = { text, images };
+    queuedPrompt = { text, images,sshmeId:sshmeRequestId };
     attachments = [];
     renderAttachments();
     ui.prompt.value = '';
@@ -3761,11 +3761,11 @@ $('#composer').addEventListener('submit', (event) => {
     if (!pendingOpenId) openSession(null);
     return;
   }
-  submitPrompt(text || (files.length ? '（附件）' : '（图片）'), images);
+  submitPrompt(text || (files.length ? '（附件）' : '（图片）'), images,sshmeRequestId);
 });
 const restartControls=createRestartController({notify:toast,accepted:text=>{if(ui.prompt.value===text){ui.prompt.value='';ui.slash.classList.add('hidden');autoGrow();refreshComposer();}}});
 void restartControls.restore();
-function submitPrompt(text, images) {
+function submitPrompt(text, images,sshmeId) {
   if (!mishuEnabled && /^\/mishu(?:-|\s|$)/i.test(text.trim())) {
     toast('当前 Host 已停用 MISHU');
     return false;
@@ -3784,7 +3784,7 @@ function submitPrompt(text, images) {
   const wireText = files.length
     ? text + '\n\n[已上传到工作目录的文件]\n' + files.map((f) => `- ${f.path} (${formatBytes(f.size)})`).join('\n')
     : text;
-  const frame = { v: 1, type: 'prompt', requestId: 'web-'+randomId(), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
+  const frame = { v: 1, type: 'prompt', requestId: sshmeId??'web-'+randomId(), text: wireText,...(activeRecoveryGeneration?{recoveryGeneration:activeRecoveryGeneration}:{}) };
   if (images && images.length && supports("images")) frame.images = images;
   if (mode !== 'prompt') frame.mode = mode;
   const bytes=new TextEncoder().encode(JSON.stringify(frame)).byteLength;
@@ -3863,17 +3863,46 @@ const githubAccountManager=initGitHubAccounts({onOpen:()=>{closeBrandMenu();clos
   const task=currentTask(),project=workspaceState?.projects.find(p=>p.id===task?.projectId);
   return workspaceState?.capabilities?.taskGitHubAccounts&&task?.workspaceKind==='project'&&!task.archived&&project&&projectForge(project)==='gitea'?{id:task.id,name:sessionTitle(sessions.find(s=>s.id===task.id)||{id:task.id}),githubAccountId:task.githubAccountId}:null;
 },bindTask:async(id,accountId)=>{if(activeId!==id)throw Error('当前对话已切换，请刷新后再操作');await workspaceApi({action:'github_task_bind',id,accountId});await loadWorkspace();},bind:async(projectId,accountId)=>{await workspaceApi({action:'github_bind',projectId,accountId});await loadWorkspace();}});
-initRunners({onOpen:()=>{closeBrandMenu();closeSidebarOnMobile();}});
+initRunners({onOpen:()=>{closeBrandMenu();closeSidebarOnMobile();},onDesktop:runnerId=>{
+  if(currentTask()?.workspaceKind!=='project'){toast('请先打开要使用测试机的 Work 对话');return;}
+  void desktopPanel.open({purpose:'testing',runnerId});
+}});
 desktopPanel=initDesktop({
-  context:()=>({id:activeId,user:currentUser,engine:currentTask()?.engine??engine,
+  context:()=>({id:activeId,user:currentUser,epoch:taskSelectionEpoch,engine:currentTask()?.engine??engine,
     idle:opened&&connected&&!streaming&&!compacting&&!pendingOpenId&&!takeoverBusy()}),
   onOpen:()=>{closeBrandMenu();closeAgentMenu();closeSidebarOnMobile();ui.slash.classList.add('hidden');},
   notify:toast
 });
+function sendAssistance(prompt,id){
+  sshmeRequestId=id;
+  try{ui.prompt.value=prompt;ui.composer.requestSubmit();}
+  finally{sshmeRequestId=undefined;}
+}
 const sshmePanel=initSshme({
   onOpen:()=>{closeBrandMenu();closeAgentMenu();closeSidebarOnMobile();ui.slash.classList.add('hidden');},
   isCurrent:context=>context.activeId===activeId&&context.user===currentUser&&context.epoch===taskSelectionEpoch&&context.text===ui.prompt.value.trim()&&connected&&!streaming&&!compacting&&!pendingOpenId&&!modelPending&&!contextPending,
-  onReady:prompt=>{ui.prompt.value=prompt;ui.composer.requestSubmit();},
+  onReady:(prompt,_ctx,id)=>sendAssistance(prompt,id),
+  onDesktop:async(prompt,ctx,id,runnerId,requestId)=>{
+    // Reserve the task first. Do not enqueue a first prompt until the device and tools agree.
+    const same=()=>ctx.user===currentUser&&ctx.epoch===taskSelectionEpoch&&ctx.text===ui.prompt.value.trim()&&!document.hidden;
+    if(!ctx.activeId){
+      await openSession(null);
+      if(activeId!==id)return;
+    }
+    const waitForIdle=async()=>{
+      for(let n=0;n<300&&same()&&activeId===id;n++){
+        if(connected&&opened&&historyReady&&!pendingOpenId&&!modelPending&&!thinkingPending&&!thinkingToApply&&!speedPending&&!speedToApply&&!contextPending&&!contextToApply&&!streaming&&!compacting&&!takeoverBusy())return true;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      if(same()&&activeId===id)toast('对话尚未就绪，协助请求没有发送，请重新确认');
+      return false;
+    };
+    if(!await waitForIdle()||!same())return;
+    await desktopPanel.open({purpose:'sshme',runnerId,onReady:async grant=>{
+      if(!await waitForIdle()||!same()||activeId!==id||!desktopPanel.ready(id,grant))return;
+      sendAssistance(prompt,requestId);
+    }});
+  },
 });
 
 const skillPanel=initSkills({

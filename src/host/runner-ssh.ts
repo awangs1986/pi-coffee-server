@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {resolve} from 'node:path';
 import type {Writable} from 'node:stream';
 import type {Runner} from './runners.js';
-export type RunnerOperation={kind:'test';environment?:'windows'|'wsl'}|{kind:'exec';command:string;environment?:'windows'|'wsl'}|{kind:'upload';local:string;remote:string}|{kind:'download';local:string;remote:string};
+export type RunnerOperation={kind:'test';environment?:'windows'|'wsl'}|{kind:'exec';command:string;checkDesktop?:boolean;environment?:'windows'|'wsl'}|{kind:'upload';local:string;remote:string}|{kind:'download';local:string;remote:string};
 export interface RunnerResult {code:number;stdout:string;stderr:string;}
 const sh=(s:string)=>"'"+s.replaceAll("'","'\\''")+"'";
 const ps=(s:string)=>"'"+s.replaceAll("'","''")+"'";
@@ -43,7 +43,7 @@ export function runRunner(runner:Runner,password:string|undefined,knownHosts:str
    try{if(process.platform!=='win32'&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}
   };
   const fail=(message:string)=>{failure=message;kill();child.stdout?.destroy();child.stderr?.destroy();clearTimeout(timer);reject(new Error(message));};
-  const timer=setTimeout(()=>{fail('Remote operation timed out');},operation.kind==='test'?20000:600000);
+  const timer=setTimeout(()=>{fail('Remote operation timed out');},operation.kind==='test'||operation.kind==='exec'&&operation.checkDesktop?20000:600000);
   const collect=(chunk:Buffer,out:boolean)=>{size+=chunk.length;if(size>1024*1024){fail('Remote output exceeded 1 MiB');return;}if(out)stdout+=chunk.toString();else stderr+=chunk.toString();};
   child.stdout!.on('data',c=>collect(c,true));child.stderr!.on('data',c=>collect(c,false));
   child.on('error',()=>{clearTimeout(timer);reject(new Error('SSH could not start; install openssh-client and sshpass on the Host for password authentication'));});

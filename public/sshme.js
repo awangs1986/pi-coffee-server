@@ -1,7 +1,7 @@
 export const SSHME_COMMAND={name:'sshme',invocation:'/sshme',description:'连接我的电脑并协助完成要求',source:'web'};
 export function parseSshme(text){const match=/^\/sshme(?:\s+([\s\S]*))?$/i.exec(text.trim());return match ? (match[1]??'').trim() : null;}
 
-export function initSshme({onOpen,isCurrent,onReady}){
+export function initSshme({onOpen,isCurrent,onReady,onDesktop}){
  const $=id=>document.getElementById(id),dialog=$('sshme-dialog'),form=$('sshme-form');
  let saved=null,context=null,conversationId=null,request='',epoch=0,busy=false,available=false;
  const status=(message)=>{$('sshme-status').textContent=message;};
@@ -41,14 +41,19 @@ export function initSshme({onOpen,isCurrent,onReady}){
   event.preventDefault();if(busy||!available)return;
   if(!isCurrent(context)){status('当前对话或输入已改变，请关闭后重新输入 /sshme。');return;}
   const current=epoch,submittedContext=context,submittedRequest=request,same=passwordHint();
+  const desktop=$('sshme-desktop').checked;
+  if(desktop&&($('sshme-platform').value!=='windows'||!onDesktop)){status('共享窗口需要 Windows 桌面助手。');return;}
   const runner={...(saved?{id:saved.id}:{}),name:saved?.name??'我的电脑',host:$('sshme-host').value.trim(),port:Number($('sshme-port').value),username:$('sshme-username').value.trim(),platform:$('sshme-platform').value,workdir:same?(saved?.workdir??''):'',password:$('sshme-password').value,clearPassword:!same};
   $('sshme-password').value='';busy=true;controls();status('正在保存并测试连接…');
   void (async()=>{
    try{
     const result=await api({action:'save',runner});if(epoch!==current)return;saved=result.runner;passwordHint();
-    const prepared=await api({action:'sshme',id:saved.id,request:submittedRequest});if(epoch!==current)return;
+    const prepared=await api({action:'sshme',id:saved.id,request:submittedRequest,desktop});if(epoch!==current)return;
     if(!isCurrent(submittedContext))throw Error('当前对话的连接已保存，但对话或输入已改变；请重新输入 /sshme。');
-    onReady(prepared.prompt,submittedContext);dialog.close();
+    if(desktop)onDesktop(prepared.prompt,submittedContext,conversationId,saved.id,prepared.requestId);
+    else if(prepared.requestId)onReady(prepared.prompt,submittedContext,prepared.requestId);
+    else onReady(prepared.prompt,submittedContext);
+    dialog.close();
    }catch(error){if(epoch===current)status(error.message);}
    finally{busy=false;controls();}
   })();

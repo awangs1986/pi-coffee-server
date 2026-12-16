@@ -56,7 +56,7 @@ Pi 的 Harness、LSP 和交接插件不会注入其他原生引擎。
 | Fork | 创建新任务和独立目录；原生 Fork 与实验性 Handoff 的可用性按 Agent 显示 |
 | Agent 交接 | 闲置的 Work 可显式进行 Pi ↔ Codex 交接；Chat 不升级；交接可能丢失信息或发生漂移 |
 | 远程协助 | Work 的测试服务器配置与显式 `/sshme` 是两个不同用途，普通 Chat 不会自动获得测试服务器提示 |
-| [Desktop Runner](packages/desktop-runner/README.md) | Codex 内置桌面桥，默认关闭监听。用 `/desktop` 连接 Windows 上主动分享的窗口，优先批量操作控件，按需获取截图或 OCR |
+| [Desktop Runner](packages/desktop-runner/README.md) | 内置桌面桥，默认关闭监听。支持 /sshme 同时共享窗口和 Work 测试机关联。用 `/desktop` 连接 Windows 上主动分享的窗口，优先批量操作控件，按需获取截图或 OCR |
 | MISHU | 当前 Pi Chat 显式选择秘书并设置联系人；支持当前请求中的传信与回执，持久跟进及迟到回信自动汇报仍待实现 |
 
 不是所有 Agent 都有相同能力。界面按照当前 Adapter 的实际能力显示选项；
@@ -276,7 +276,7 @@ injected into the other native engines.
 | Fork | Creates a new conversation and independent directory; native and experimental Handoff modes depend on the engine |
 | Takeover | Idle Work tasks can explicitly switch Pi ↔ Codex through experimental handoff; Chat cannot upgrade |
 | Remote assistance | Work-only test-runner guidance and explicitly invoked `/sshme` serve different purposes |
-| [Desktop Runner](packages/desktop-runner/README.md) | Built-in Codex bridge with an opt-in listener. Use `/desktop` to inspect a shared Windows window, batch semantic actions and request visual evidence when needed. |
+| [Desktop Runner](packages/desktop-runner/README.md) | Built-in desktop bridge with optional SSHME and test-computer association. Use `/desktop` to inspect a shared Windows window, batch semantic actions and request visual evidence when needed. |
 | MISHU | Explicitly selected Pi Chat secretary with configured contacts; current-request messaging is implemented, persistent tracking and automatic delayed-result reporting remain planned |
 
 Engine capabilities are intentionally not identical. Missing executables,

@@ -1,5 +1,7 @@
 # Session environment instruction
 
+Server 1.35 · [Desktop Runner routing](desktop-routing.md). Ordinary Chat retains its existing tool table. Explicit desktop sharing adds grant-scoped tools. SSHME requests suppress the automatic test pointer. No lease is inferred from prompt text.
+
 Shared-account Work guidance (2026-10-13, Server #125): the
 [two-user contract](multi-user-workbench.md#directories-and-prompts) adds one
 English sentence identifying the current account and account directory. It is

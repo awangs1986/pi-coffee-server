@@ -1,5 +1,7 @@
 # SSH test servers
 
+Server 1.35 · [Desktop Runner routing](desktop-routing.md). Work tasks can choose **关联桌面** on the saved Windows row. Test commands and transfers continue over SSH. GUI calls require a live verified share.
+
 Delivery: [Server #14](https://github.com/awangs1986/pi-coffee-server/issues/14); owner correction: [Server #15](https://github.com/awangs1986/pi-coffee-server/issues/15).
 
 ## Owner contract

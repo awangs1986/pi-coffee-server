@@ -1,3 +1,4 @@
+import {desktopEnvironment} from '../desktop/client.js';
 import {executeForkPreparation} from './fork-preparation.js';
 import {importCodexImage} from '../codex/images.js';
 import {homedir} from 'node:os';
@@ -38,6 +39,7 @@ const exec=promisify(execFile);
 export type BoundCodexOptions=Omit<CodexSessionFactoryOptions,'nativeCustody'|'cwd'|'onBound'|'envForSession'|'preparation'>;
 export interface NativeAgentOptions {
   /** Only the bound interactive factory may request a device grant. */
+  desktopStatusForTask?:(taskId:string)=>ReturnType<import('../codex/desktop.js').DesktopStatus>;
   desktopForTask?:(taskId:string)=>ReturnType<NonNullable<CodexSessionFactoryOptions['desktopContext']>>;
   codexSessionOptions?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>BoundCodexOptions;commandCustody?:NativeWriterCustody;managedCustody?:ManagedNativeCustody;beforeNativeExecution?:(engine:AgentEngine)=>Promise<void>; writerFence?:WriterAdmissionFence; beforeUnmanagedNative?:()=>Promise<void>; instructions?:(id?:string)=>Promise<string|undefined>; pi:AgentSessionFactory;workspaces:Workspaces;codex?:NativeCommand;claude?:NativeCommand;cursor?:NativeCommand;grok?:NativeCommand;antigravity?:NativeCommand;codexSessionFactory?:(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean)=>AgentSessionFactory;legacyCodex?:AgentSessionFactory;codexSummary?:(cwd:string,id:string)=>Promise<import("../agent-adapter.js").AgentSessionListing|undefined>;codexListings?:(cwd:string)=>Promise<import("../agent-adapter.js").AgentSessionListing[]>; }
 /** Routes only by the durable Task binding; browser-provided native IDs are never accepted. */
@@ -122,7 +124,11 @@ export class NativeAgentFactory implements AgentSessionFactory {
   }
   private hasCodexFactory(){return Boolean(this.options.codexSessionOptions||this.options.codexSessionFactory);}
   private async buildCodexFactory(id:string,cwd:string,onBound:(nativeId:string)=>Promise<void>,environment?:()=>Promise<Record<string,string>>,preparation?:boolean,interactiveTaskId?:string):Promise<AgentSessionFactory> {
-    if(this.options.codexSessionOptions){const configured=this.options.codexSessionOptions(id,cwd,onBound,environment,preparation);return new BuiltinCodexFactory({...configured,cwd,
+    if(this.options.codexSessionOptions){const configured=this.options.codexSessionOptions(id,cwd,onBound,environment,preparation);
+      const routed=!!interactiveTaskId&&!preparation&&!!this.options.desktopStatusForTask;
+      const work=routed&&(await this.options.workspaces.lookup(interactiveTaskId!))?.workspaceKind==='project';
+      return new BuiltinCodexFactory({...configured,cwd,desktopRouter:routed,
+      desktopStatus:work?()=>this.options.desktopStatusForTask!(interactiveTaskId!):undefined,
       desktopContext:interactiveTaskId&&!preparation&&this.options.desktopForTask?()=>this.options.desktopForTask!(interactiveTaskId):undefined,
       onBound:async(_id,value)=>onBound(value),envForSession:environment,preparation,nativeCustody:this.options.commandCustody});}
     if(!this.options.codexSessionFactory)throw Error('Native Codex factory unavailable');const release=await this.admit(false);try{return this.options.codexSessionFactory(id,cwd,onBound,environment,preparation);}finally{release?.();}
@@ -508,10 +514,11 @@ export class NativeAgentFactory implements AgentSessionFactory {
     if(!task && this.options.legacyCodex && (await this.legacyListings()).some(s=>s.id===sessionId))return this.options.legacyCodex.create({sessionId});
     if(!task && !(await this.readFactory(this.options.pi,()=>this.options.pi.list())).some(s=>s.id===sessionId))throw new Error("Unknown Task; create a Task with an explicit Agent first");
     const engine=task?.engine??"pi";
-    if(!task || engine==="pi")return this.options.pi.create({sessionId:task?.nativeBinding?.id??sessionId,workspaceSessionId:sessionId,requireExisting:Boolean(task?.takeoverSegments?.length||task?.contextReset||task?.recoveryReceipt)});
+    const desktop=task&&engine!=='codex'?await this.options.desktopForTask?.(sessionId):undefined;
+    if(!task || engine==="pi")return this.options.pi.create({...(desktop?{desktop}:{}),sessionId:task?.nativeBinding?.id??sessionId,workspaceSessionId:sessionId,requireExisting:Boolean(task?.takeoverSegments?.length||task?.contextReset||task?.recoveryReceipt)});
     const readiness=await this.engineAvailability(engine);if(!readiness?.available)throw new Error(readiness?.reason??"Agent unavailable");
     const baseConfig=this.options[engine];if(!baseConfig)throw new Error("Agent not configured");
-    const config={...baseConfig,env:{...baseConfig.env,...await this.options.workspaces.runtimeEnvironment(sessionId)}};
+    const config={...baseConfig,env:{...baseConfig.env,...await this.options.workspaces.runtimeEnvironment(sessionId),...desktopEnvironment(desktop)}};
     const cwd=await this.options.workspaces.file(sessionId,"");
     if(task.nativeBinding?.state==="starting" && !task.nativeBinding.id)throw new Error("Native start was uncertain; inspect it before recovery. No prompt was replayed.");
     if(isAcpEngine(engine)){
