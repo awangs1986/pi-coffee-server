@@ -113,10 +113,25 @@ try{
  assert(await body.evaluate(n=>new TextEncoder().encode(n.textContent).length<=8192),'Large entry was mounted without a bound');
  await page.locator('.recent-history-pages [data-text-page="first"]').click();
  await page.locator('.recent-history-pages .bounded-text-content').filter({hasText:'HUGE_REPLY'}).waitFor();
- await page.locator('#prompt').fill('hold: synthetic live task');await page.locator('#send:not([disabled])').click();await page.locator('[data-session-id="a"] .sidebar-running-cat').waitFor();assert(await page.locator('#thread').innerText().then(x=>x.includes('LATEST_A')&&x.includes('OLDER_A_11')),'Older view replaced the live latest area');
+ // The sidebar can report a reserved prompt before Pi has started it.
+ // Establish the native precondition, then verify the same running instance
+ // after navigation. Never retry the input to satisfy this precondition.
+ const live=sessions.get('a');
+ const started=Promise.withResolvers();
+ const unsubscribe=live.onEvent(event=>{if(event.type==='agent_start')started.resolve();});
+ const timer=setTimeout(()=>started.reject(Error('Pi did not start the held prompt')),12000);
+ try{
+  await page.locator('#prompt').fill('hold: synthetic live task');
+  await page.locator('#send:not([disabled])').click();
+  await started.promise;
+ }finally{clearTimeout(timer);unsubscribe();}
+ assert((await live.getState()).isStreaming,'Pi was not running before browsing');
+ await page.locator('[data-session-id="a"] .sidebar-running-cat').waitFor();
+ assert(await page.locator('#thread').innerText().then(x=>x.includes('LATEST_A')&&x.includes('OLDER_A_11')),'Older view replaced the live latest area');
  const gate=new Promise(r=>release=r);let pending=false;await page.route(/\/api\/conversations\/a\/recent-page\?/,async route=>{pending=true;await gate;await route.continue().catch(()=>{});});
  await page.getByRole('button',{name:'加载更早记录',exact:true}).click();for(let i=0;i<100&&!pending;i++)await page.waitForTimeout(10);assert(pending,'Delayed read did not start');await page.locator('[data-session-id="b"] .session-main').click();await page.locator('#thread').filter({hasText:'LATEST_B'}).waitFor();release();await page.waitForTimeout(150);assert(!await page.locator('#thread').innerText().then(x=>x.includes('OLDER_A')),'Late page repainted another conversation');
+ assert(sessions.get('a')===live,'Browsing replaced the original native session');
  assert((await sessions.get('a').getState()).isStreaming,'Browsing interrupted native task');assert(!commands.includes('abort'),'Browsing sent abort');assert(commands.filter(type=>type==='prompt').length===1,'Browsing replayed an input');assert(errors.length===0,JSON.stringify(errors));
- const result={pass:true,returnToLatest:true,recentOpenWithoutCompleteRead:true,boundedOlderPage:true,inlineOriginal:true,seriesRead:series.length,draftPreserved:true,liveLatestRetained:true,lateResponseFenced:true,noAbort:true,errors};await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ const result={pass:true,returnToLatest:true,recentOpenWithoutCompleteRead:true,boundedOlderPage:true,inlineOriginal:true,seriesRead:series.length,draftPreserved:true,nativeStartObserved:true,liveLatestRetained:true,lateResponseFenced:true,noAbort:true,errors};await writeFile(join(evidence,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }catch(error){console.error(error);process.exitCode=1;}
 finally{release?.();await browser?.close();await web.close();await host.close();await rm(root,{recursive:true,force:true});}
