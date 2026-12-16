@@ -154,3 +154,10 @@ it('shows actual Host selection independently from the artifact pin, with an old
   appendPluginVersions(panel,undefined);
   expect(panel.textContent).toContain('当前 Host 未提供插件版本明细');
 });
+
+it('lists both interactive agents next to the built-in desktop version and reports actual listener state',()=>{
+ const panel=document.createElement('section');
+ appendPluginVersions(panel,[{name:'@pi-coffee/desktop-runner',state:'disabled',installedVersion:'0.3.0'}]);
+ expect(panel.textContent).toContain('Desktop Runner · 未启用');
+ expect(panel.textContent).toContain('Host 内置 0.3.0 · Codex / Pi');
+});

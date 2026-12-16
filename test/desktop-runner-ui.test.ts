@@ -102,3 +102,32 @@ it('asks explicitly before upgrading the original share, with a clear last-opera
  node('connect').click();await vi.advanceTimersByTimeAsync(1);
  expect(calls[1]).toMatchObject({action:'connect',device:'PC',requestId:'pending',access:'control'});
 });
+
+it('does not resume a pending approval when the tab is hidden and restored before the HTTP response',async()=>{
+ vi.useFakeTimers();
+ document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
+ HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new Event('close'));};
+ const calls:any[]=[],approve=Promise.withResolvers<unknown>();
+ vi.stubGlobal('fetch',vi.fn(async(_path,init)=>{
+  const body=JSON.parse(init.body);calls.push(body);
+  return {ok:true,json:async()=>body.action==='list'?{enabled:true,devices:[{id:'PC',epoch:'e',online:true,maxAccess:'control',name:'Test'}]}:
+    body.action==='connect'?approve.promise:{ok:true,confirmed:true,ready:true}};
+ }));
+ const view=initDesktop({context:()=>({id:'a',user:'alice',engine:'codex',idle:false}),onOpen:vi.fn(),notify:vi.fn()});
+ view.present({id:'choose',purpose:'testing',access:'view',until:Date.now()+60000});
+ node('review').click();await vi.advanceTimersByTimeAsync(2);
+ node('connect').click();await vi.advanceTimersByTimeAsync(2);
+ const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(true);
+ try{
+  document.dispatchEvent(new Event('visibilitychange'));
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  approve.resolve({id:'late',device:'PC',ready:true,access:'view',purpose:'testing'});
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(calls.some(c=>c.action==='renew'&&c.grant==='late')).toBe(false);
+  expect(calls.filter(c=>c.action==='stop'&&c.grant==='late')).toHaveLength(1);
+  expect(node('live').hidden).toBe(true);
+  expect(node('dialog').hasAttribute('open')).toBe(false);
+ }finally{hidden.mockRestore();}
+});

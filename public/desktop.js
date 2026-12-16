@@ -1,7 +1,7 @@
 export function initDesktop({context,onOpen,notify}){
   const el=id=>document.getElementById('desktop-'+id);
   const dialog=el('dialog'),select=el('devices'),access=el('access'),live=el('live');
-  let lease=null,timer,expireCode,epoch=0,rows=[],active=null,busy=false,owner,route,intent,expires;
+  let lease=null,timer,expireCode,epoch=0,rows=[],active=null,busy=false,owner,route,intent,expires,approving;
   const target=purpose=>purpose==='testing'?'项目测试机':purpose==='sshme'?'我的电脑':'共享窗口';
   const same=ctx=>ctx&&ctx.id===context().id&&ctx.user===context().user&&ctx.epoch===context().epoch;
   const status=msg=>{el('status').textContent=msg;};
@@ -120,6 +120,7 @@ export function initDesktop({context,onOpen,notify}){
   async function request(action,body={},then){
     if(busy||!same(owner))return;
     const ticket=epoch,ctx=owner;
+    if(action==='connect')approving=ticket;
     busy=true;controls();status('请稍候…');
     try{
       const result=await send(action,{conversationId:ctx.id,...body});
@@ -129,7 +130,7 @@ export function initDesktop({context,onOpen,notify}){
       }
       then(result,ctx);
     }catch(error){if(ticket===epoch)status(error.message);}
-    finally{if(ticket===epoch){busy=false;controls();}}
+    finally{if(ticket===approving)approving=undefined;if(ticket===epoch){busy=false;controls();}}
   }
   function refresh(){
     return request('list',{},data=>{
@@ -178,7 +179,13 @@ export function initDesktop({context,onOpen,notify}){
   el('btn').onclick=()=>open();
   live.onclick=()=>stop();
   dialog.addEventListener('close',()=>{epoch++;busy=false;owner=null;route=null;clearCode();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){decline();stop();}});
-  window.addEventListener('pagehide',()=>{decline();stop();});
+  function leave(){
+    // Invalidate even when the tab becomes visible before connect completes.
+    // Keep the pairing screen available while the user switches to Windows.
+    if(approving===epoch){epoch++;if(dialog.open)dialog.close();}
+    decline();stop();
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)leave();});
+  window.addEventListener('pagehide',leave);
   return {open,sync,present};
 }

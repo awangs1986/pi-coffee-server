@@ -52,7 +52,7 @@
 
 ## 复现入口
 
-[安装与探针参数](../../packages/desktop-runner/README.md) · [Windows 0.3.0 源码](https://github.com/awangs1986/pi-coffee/tree/1caa3cfe5d9a852b793ea9a946a5b3bb1769bc74/packages/desktop-runner)
+[安装与探针参数](../../packages/desktop-runner/README.md) · [Windows 0.3.0 源码](https://github.com/awangs1986/pi-coffee/tree/780590c9eec531fb8e7785a2c91518c282db1765/packages/desktop-runner)
 
 | 入口 | 可以证明的行为 |
 |---|---|

@@ -37,7 +37,7 @@ and initialize a new empty directory. All clients must re-pair.
 
 ## User setup
 
-1. On Windows, install the [device package](https://github.com/awangs1986/pi-coffee/tree/1caa3cfe5d9a852b793ea9a946a5b3bb1769bc74/packages/desktop-runner).
+1. On Windows, install the [device package](https://github.com/awangs1986/pi-coffee/tree/780590c9eec531fb8e7785a2c91518c282db1765/packages/desktop-runner).
 2. PI Coffee → **桌面设备 → 生成配对码**. Run `coffee-desktop pair` on the
    target and enter the WSS address, verified fingerprint, and one-time code.
 3. Run `coffee-desktop` and select the window. Control needs explicit
