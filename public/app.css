@@ -1249,7 +1249,11 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 
 #desktop-request:not([hidden]) {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;margin-bottom:8px;border:1px solid var(--border);border-radius:12px;background:var(--bg-subtle);color:var(--text);font-size:13px}
 #desktop-message {flex:1 1 210px;line-height:1.45}
-#desktop-request .btn {flex-shrink:0}
+#desktop-request .desktop-actions {display:flex;align-items:center;gap:8px;margin-inline-start:auto}
+@media (max-width:540px) {
+  #desktop-message {flex-basis:100%}
+  #desktop-request .btn {min-height:36px}
+}
 #desktop-dialog label {display:grid;gap:6px;margin-top:12px;font-size:13px}
 #desktop-dialog select {width:100%;min-width:0;padding:9px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--bg)}
 #desktop-code {white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;font-size:12px;padding:10px;background:var(--bg-subtle);border-radius:8px}

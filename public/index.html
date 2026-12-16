@@ -165,8 +165,10 @@
         <div class="composer-wrap">
           <div id="desktop-request" class="desktop-request" hidden>
             <span id="desktop-message" role="status"></span>
-            <button type="button" class="btn small" id="desktop-decline">本次跳过</button>
-            <button type="button" class="btn small primary" id="desktop-review">选择窗口</button>
+            <div class="desktop-actions" role="group" aria-labelledby="desktop-message">
+              <button type="button" class="btn small" id="desktop-decline">本次跳过</button>
+              <button type="button" class="btn small primary" id="desktop-review">选择窗口</button>
+            </div>
           </div>
           <div class="goal-status" id="goal-status" hidden aria-label="持续目标">
             <span class="goal-label">持续目标 · <span id="goal-state" role="status" aria-live="polite"></span></span>

@@ -115,6 +115,14 @@ try{
  assert.ok((await page.locator('#desktop-message').innerText()).includes(label),'wrong desktop target');
  assert.equal(delivered.includes(runners.configPath),route==='testing');
  await page.locator('#prompt').fill('A draft stays here');
+ if(route==='testing'){
+  const original=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  const choice=await page.locator('#desktop-review').boundingBox(),skip=await page.locator('#desktop-decline').boundingBox();
+  assert.equal(choice.y,skip.y,'phone confirmation and skip must remain side by side');
+  assert.ok(skip.x>=0&&choice.x+choice.width<=390&&choice.y+choice.height<=844);
+  await page.setViewportSize(original);
+ }
  await page.locator('#desktop-review').click();
  await page.waitForSelector('#desktop-connect:enabled');
  assert.equal(await page.locator('#desktop-access').inputValue(),'view');
