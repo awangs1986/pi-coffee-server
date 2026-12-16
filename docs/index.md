@@ -60,7 +60,7 @@
 
 - MISHU #7–#15 secretary experience candidate: [source and acceptance record](reviews/mishu-experience-candidate.md), [Host contracts](spec/mishu.md), [independent product authority](spec/mishu-secretary-experience.md), [installed-package/native/Browser acceptance](development/mishu-experience.md). Memory scope filters retain complete-binding capacity counts including tombstones. Pi Chat remains the only secretary source; candidate publication and production activation are separate.
 
-- [Recent-first Codex display reads](spec/recent-native-history.md) and [inline long messages](spec/recent-native-history.md#inline-original-content) · original text and Markdown in the conversation, independent of full transcript export.
+- [Recent-first Codex display reads](spec/recent-native-history.md) and [inline long messages](spec/recent-native-history.md#inline-original-content) · read the original text and Markdown in the conversation without exporting a transcript.
 
 - Bounded optional RAM scratch (16 GiB maximum, allocated on demand) and crash reclamation: [temporary storage](spec/conversation-switching.md#temporary-directories). Builds and durable task data remain on disk; activation requires the dedicated capped mount.
 

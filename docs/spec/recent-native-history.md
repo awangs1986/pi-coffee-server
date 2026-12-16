@@ -62,8 +62,8 @@ entry in JSON for transport. The Browser displays the content in the message.
   previews, the separate display index and tool/diff rendering retain their
   existing bounds. Do not scan the entire transcript to restore one entry.
 - Keep the preview and distinguish preview copy until the original is loaded.
-  Only the full user text may enable regeneration or turn upload paths into
-  clickable files. Full copy preserves Markdown.
+  Only the complete user text may enable regeneration or turn upload paths
+  into clickable files. Copying the original preserves Markdown.
   Keep verified file links, summary identity, reading position, and the draft.
 - Match the account, task, display mode, view, message id, kind, source key
   when present and text prefix. Dropping a view cancels its outstanding reads.
