@@ -13,7 +13,7 @@ export function endpoint(env=process.env):DesktopEndpoint|undefined{
   return {url,token,access};
 }
 export async function desktopRequest(ctx:DesktopEndpoint,tool:string,args:unknown,cancel?:AbortSignal){
-  const timeout=AbortSignal.timeout(ctx.access==='session'&&tool==='inspect'?220000:20000);
+  const timeout=AbortSignal.timeout(ctx.access==='session'&&tool==='inspect'?340000:20000);
   const response=await fetch(ctx.url,{method:'POST',redirect:'error',signal:cancel?AbortSignal.any([timeout,cancel]):timeout,
     headers:{authorization:'Bearer '+ctx.token,'content-type':'application/json'},body:JSON.stringify({tool,args})});
   if(!response.ok)throw Error('Desktop unavailable. Check the desktop status in this conversation. Do not repeat input.');

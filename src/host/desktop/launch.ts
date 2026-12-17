@@ -82,7 +82,8 @@ if([IO.Directory]::Exists($parts)){[IO.Directory]::Delete($parts,$true)}`;
         desktopSetup:true,desktopTimeoutMs:timeoutMs,...(input?{desktopInput:input}:{})});
       return result.code===0?result.stdout.trim():'desktop_command_failed';
     }catch(error){
-      return error instanceof Error&&error.message==='target_changed'?changed:'desktop_command_failed';
+      if(error instanceof Error&&error.message==='target_changed')return changed;
+      return error instanceof Error&&error.message==='Remote operation timed out'?'desktop_transfer_timeout':'desktop_command_failed';
     }
   };
   const path=await exec(String.raw`
@@ -93,7 +94,7 @@ else{Write-Output ($zip.Replace('\','/'))}`,8000);
     if(!/^[a-z]:\/[^\r\n]*$/i.test(path)||!path.endsWith('/.coffee-desktop/'+nonce+'.zip'))
       return 'desktop_package_probe_failed';
     if(!current())return changed;
-    const deadline=performance.now()+55000;
+    const deadline=performance.now()+165000;
     const remaining=()=>Math.ceil(deadline-performance.now());
     try{
       let result='';
