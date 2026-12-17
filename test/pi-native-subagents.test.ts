@@ -46,9 +46,18 @@ it('uses native subagents to run a matching Pi child and exposes active/settled 
   const running=(await rpc('status')).data.data.asyncSnapshot.runs.find((run:any)=>!['complete','failed','stopped'].includes(run.state));
   expect(running).toBeTruthy();expect((await rpc('stop',{id:running.id})).data.success).toBe(true);
   await expect.poll(async()=> (await rpc('status')).data.data.fleet.totalActive,{timeout:10000}).toBe(0);
-  const pending=c.promptAndWait('WAIT_PARENT',undefined,15000);
-  await expect.poll(async()=> (await c.getState()).isStreaming,{timeout:5000}).toBe(true);
-  await c.abort();await pending;
+  // A completed child can still be delivering its last notification to the parent.
+  await expect.poll(async()=> (await c.getState()).isStreaming,{timeout:10000}).toBe(false);
+  const parentStarted=()=>requests.some(request=>request.messages.some((message:any)=>
+    message.role==='user'&&JSON.stringify(message.content).includes('WAIT_PARENT')));
+  await Promise.all([
+    c.promptAndWait('WAIT_PARENT',undefined,15000),
+    (async()=>{
+      await expect.poll(parentStarted,{timeout:10000}).toBe(true);
+      expect((await c.getState()).isStreaming).toBe(true);
+      await c.abort();
+    })()
+  ]);
   expect(events.filter(e=>e.type==='agent_settled').at(-1)).toMatchObject({aborted:true});
   expect((await c.getEntries()).entries.filter((e:any)=>e.type==='custom'&&e.customType==='coffee-native-settled').at(-1)).toMatchObject({data:{aborted:true}});
  }finally{await c.stop();provider.closeAllConnections();await new Promise<void>(r=>provider.close(()=>r()));await rm(root,{recursive:true,force:true});}

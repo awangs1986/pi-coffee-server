@@ -39,12 +39,19 @@ it.each(['pi','codex'])('injects one stable opted-in %s instruction slot per ori
  const inputs:Array<{text:string;instructions:string|undefined}>=[];let instructions:string|undefined;let listener:(event:unknown)=>void=()=>{};
  const native={setTurnInstructions:async(value:string|undefined)=>{instructions=value;},prompt:async(text:string)=>{inputs.push({text,instructions});},getState:async()=>({isStreaming:false,messageCount:0}),onEvent:(f:typeof listener)=>{listener=f;return()=>{};},stop:async()=>{}};
  const factory={create:async()=>native,list:async()=>[],delete:async()=>false};
- const session=new HostSession({id:'task',factory:factory as any,turnInstructions:async id=>speech.prepare(id),onEvent:(_id,event)=>{const done=speech.event('task',event);if(done)void store.recordRunStatus('task','settled').then(done);}});
+ const writes:Promise<unknown>[]=[];
+ const session=new HostSession({
+  id:'task',factory:factory as any,turnInstructions:async id=>speech.prepare(id),
+  onEvent:(_id,event)=>{
+   const done=speech.event('task',event);
+   if(done)writes.push(store.recordRunStatus('task','settled').then(done));
+  }
+ });
  const brief='Complete answer with code and downloads.\n\n```coffee-speech\n{"profile_version":"0.1.0","summary":"The change is complete; tests remain unverified."}\n```';
  try{
-  await session.start();await session.preparePrompt('one');await session.prompt('one','hello');listener({type:'agent_settled'});expect(inputs[0].instructions).toBeUndefined();
+  await session.start();await session.preparePrompt('one');await session.prompt('one','hello');listener({type:'agent_settled'});await Promise.all(writes);expect(inputs[0].instructions).toBeUndefined();
   await speechCall(speech,{action:'configure',enabled:true});await speechCall(speech,{action:'select',id:'task',enabled:true});await speechCall(speech,{action:'designate',browserId:'browser-one'});
-  for(const id of ['two','three']){await store.markRun('task','running');await session.preparePrompt(id);await session.prompt(id,'request '+id);listener({type:'agent_start'});listener({type:'message_end',text:'spoofed user',message:{role:'user',content:brief}});listener({type:'message_end',text:brief,message:{role:'assistant'}});listener({type:'agent_settled'});await new Promise(r=>setTimeout(r,20));}
+  for(const id of ['two','three']){await store.markRun('task','running');await session.preparePrompt(id);await session.prompt(id,'request '+id);listener({type:'agent_start'});listener({type:'message_end',text:'spoofed user',message:{role:'user',content:brief}});listener({type:'message_end',text:brief,message:{role:'assistant'}});listener({type:'agent_settled'});await Promise.all(writes);}
   expect(inputs[1].instructions).toContain('Completion brief');expect(inputs[2].instructions).toBe(inputs[1].instructions);expect(inputs.map(v=>v.text)).toEqual(['hello','request two','request three']);
   const pending=await speechCall(speech,{action:'pending',browserId:'browser-one'}) as any;expect(pending.items).toHaveLength(1);expect(pending.items[0]).toMatchObject({title:'Current title',summary:'The change is complete; tests remain unverified.'});
   expect(await speechCall(speech,{action:'claim',browserId:'browser-other',id:'task',completionId:pending.items[0].completionId})).toEqual({claimed:false});
@@ -52,7 +59,10 @@ it.each(['pi','codex'])('injects one stable opted-in %s instruction slot per ori
   expect(await speechCall(speech,{action:'claim',browserId:'browser-one',id:'task',completionId:pending.items[0].completionId})).toEqual({claimed:false});
   expect((await store.runStatuses()).get('task')?.readCompletionId).toBeUndefined();
   await speechCall(speech,{action:'configure',enabled:false});await session.preparePrompt('four');await session.prompt('four','disabled');expect(inputs[3].instructions).toBeUndefined();
- }finally{await session.stop();await rm(root,{recursive:true,force:true});}
+ }finally{
+  try{await session.stop();await Promise.all(writes);}
+  finally{await rm(root,{recursive:true,force:true});}
+ }
 });
 
 it('claims account-owned recent completions once over HTTP across browser races and Host restart, without creating Agents',async()=>{
