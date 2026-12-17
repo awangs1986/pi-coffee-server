@@ -207,7 +207,7 @@ export class CodexSessionFactory implements PiSessionFactory {
       args.push('-c','features.computer_use=false');
       const entry=fileURLToPath(new URL('../../packages/desktop-runner/mcp.js',import.meta.url));
       Object.assign(env,{COFFEE_DESKTOP_URL:desktop.url,COFFEE_DESKTOP_TOKEN:desktop.token,COFFEE_DESKTOP_ACCESS:desktop.access});
-      if(desktop.access==='session')args.push('-c','mcp_servers.coffee_desktop.tool_timeout_sec=100');
+      if(desktop.access==='session')args.push('-c','mcp_servers.coffee_desktop.tool_timeout_sec=240');
       args.push('-c','mcp_servers.coffee_desktop.command='+JSON.stringify(process.execPath),
         '-c','mcp_servers.coffee_desktop.args='+JSON.stringify([entry]),
         '-c','mcp_servers.coffee_desktop.env_vars=["COFFEE_DESKTOP_URL","COFFEE_DESKTOP_TOKEN","COFFEE_DESKTOP_ACCESS"]');

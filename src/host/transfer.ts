@@ -84,6 +84,9 @@ export class TransferServer {
   private readonly inboxScopes = new Map<string, string>();   // opaque grant -> original session inbox
   private readonly activeRequests = new Map<string,Set<IncomingMessage>>();
   private readonly uploads = new Map<string, UploadSession>(); // upload session id -> session
+  private readonly packages = new Map<string, {
+    bytes: Buffer; until: number; current: () => boolean; revoke: () => void;
+  }>();
   private readonly fingerprint: string;
   private readonly secure: boolean;
   private started = false;
@@ -124,6 +127,7 @@ export class TransferServer {
 
   async close(): Promise<void> {
     if (!this.started) return;
+    for (const offer of this.packages.values()) offer.revoke();
     this.http.closeAllConnections();
     await new Promise<void>((resolvePromise, reject) => this.http.close((error) => (error ? reject(error) : resolvePromise())));
     this.started = false;
@@ -133,6 +137,38 @@ export class TransferServer {
     const address = this.http.address();
     if (address === null || typeof address === "string") throw new Error("TransferServer is not listening");
     return { host: this.host, port: address.port };
+  }
+
+  /** A short-lived offer for the pinned assistant, independent of browser file grants. */
+  offerDesktopPackage(bytes: Buffer, current: () => boolean) {
+    if (!this.started || this.packages.size >= 16 || bytes.length > 4 * 1024 * 1024 || !current()) return;
+    const ticket = randomBytes(32).toString('hex');
+    const ttl = 15000;
+    const revoke = () => {
+      clearTimeout(timer);
+      this.packages.delete(ticket);
+    };
+    const timer = setTimeout(revoke, ttl);
+    timer.unref();
+    this.packages.set(ticket, {bytes, until: Date.now() + ttl, current, revoke});
+    return {url: this.publicUrl() + API + '/desktop-package', ticket, revoke};
+  }
+
+  private serveDesktopPackage(request: IncomingMessage, response: ServerResponse) {
+    const match = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '');
+    const offer = match && this.packages.get(match[1]);
+    if (!offer || request.method !== 'GET' || request.url !== API + '/desktop-package' ||
+        Date.now() >= offer.until || !offer.current()) {
+      sendJson(response, 404, {message:'Package unavailable'});
+      return;
+    }
+    // Consume before yielding, including when the receiver later disconnects.
+    offer.revoke();
+    response.writeHead(200, {
+      'content-type':'application/zip', 'content-length':String(offer.bytes.length),
+      'cache-control':'no-store', 'x-content-type-options':'nosniff'
+    });
+    response.end(offer.bytes);
   }
 
   /** Base URL a browser on the LAN should use. */
@@ -165,7 +201,7 @@ export class TransferServer {
     return token;
   }
 
-  revokeAll(): void { this.tokens.clear(); this.tokenExpiry.clear(); this.uploads.clear(); this.roots.clear();this.inboxScopes.clear();this.workspaceScopes.clear();this.artifactResolvers.clear(); }
+  revokeAll(): void { for (const offer of this.packages.values()) offer.revoke(); this.tokens.clear(); this.tokenExpiry.clear(); this.uploads.clear(); this.roots.clear();this.inboxScopes.clear();this.workspaceScopes.clear();this.artifactResolvers.clear(); }
 
   async revoke(scope:string):Promise<void> {
     this.artifactResolvers.delete(scope);
@@ -239,6 +275,10 @@ export class TransferServer {
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.url?.startsWith(API + '/desktop-package')) {
+      this.serveDesktopPackage(request, response);
+      return;
+    }
     // Cross-origin by design: the page comes from the Web Server, the bytes go here.
     response.setHeader("access-control-allow-origin", "*");
     response.setHeader("access-control-allow-methods", "GET, HEAD, POST, OPTIONS");

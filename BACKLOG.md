@@ -1,3 +1,4 @@
+- [下一次部署更新清单](docs/deployment/next-deployment.md) · Windows 桌面助手四级传输待验收。双手柄开发暂停，等待用户通知。
 - Server 1.38 · [按需启动 Windows 助手与自动选窗](docs/spec/computer-use-core.md) · #204 · Windows 0.3.1 评审版。
 - Server 1.37 · [Windows SSHME 与 Work 测试机自动配对](docs/spec/computer-use-core.md) · #204 · 评审版，未上线。
 - Server 1.36 · [内置 Computer Use](docs/spec/computer-use-core.md) · [#182](https://github.com/awangs1986/pi-coffee-server/issues/182) / #203–#207 · Codex and Pi, Windows companion 0.3.0. Source candidate.

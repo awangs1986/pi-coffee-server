@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {resolve} from 'node:path';
 import type {Writable} from 'node:stream';
 import type {Runner} from './runners.js';
-export type RunnerOperation={kind:'test';environment?:'windows'|'wsl'}|{kind:'exec';command:string;desktopSetup?:boolean;checkDesktop?:boolean;environment?:'windows'|'wsl'}|{kind:'upload';local:string;desktopSetup?:boolean;remote:string}|{kind:'download';local:string;remote:string};
+export type RunnerOperation={kind:'test';environment?:'windows'|'wsl'}|{kind:'exec';command:string;desktopSetup?:boolean;desktopInput?:Buffer;desktopTimeoutMs?:number;checkDesktop?:boolean;environment?:'windows'|'wsl'}|{kind:'upload';local:string;desktopSetup?:boolean;desktopTimeoutMs?:number;remote:string}|{kind:'download';local:string;remote:string};
 export interface RunnerResult {code:number;stdout:string;stderr:string;}
 const sh=(s:string)=>"'"+s.replaceAll("'","'\\''")+"'";
 const ps=(s:string)=>"'"+s.replaceAll("'","''")+"'";
@@ -23,7 +23,7 @@ export function runnerInvocation(runner:Runner,knownHosts:string,operation:Runne
  // Stream UTF-8 directly to wsl.exe: avoid PowerShell's legacy native quoting and ASCII pipeline.
  const wslScript=`$p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName='wsl.exe'; $p.StartInfo.Arguments='--exec sh'; $p.StartInfo.UseShellExecute=$false; $p.StartInfo.WorkingDirectory=(Get-Location).ProviderPath; $p.StartInfo.RedirectStandardInput=$true; if (-not $p.Start()) { throw 'Unable to start WSL' }; $bytes=[Convert]::FromBase64String('${Buffer.from(command+'\n','utf8').toString('base64')}'); $p.StandardInput.BaseStream.Write($bytes,0,$bytes.Length); $p.StandardInput.BaseStream.Close(); $p.WaitForExit(); exit $p.ExitCode`;
  const script=runner.platform==='windows'
-  ? "$ErrorActionPreference='Stop'; "+(runner.workdir?`Set-Location -LiteralPath ${ps(runner.workdir)}; `:'')+(useWsl?wslScript:`& { ${command}\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $?) { exit 1 }`)
+  ? "$ErrorActionPreference='Stop'; "+(runner.workdir&&!(operation.kind==='exec'&&operation.desktopSetup)?`Set-Location -LiteralPath ${ps(runner.workdir)}; `:'')+(useWsl?wslScript:`& { ${command}\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $?) { exit 1 }`)
   : (runner.workdir?`cd -- ${sh(runner.workdir)} && `:'')+`sh -lc ${sh(command)}`;
  // Resolve a shell before running the payload. Using the resolved path also
  // works when the SSH login's command lookup cannot launch the bare name.
@@ -33,8 +33,13 @@ export function runnerInvocation(runner:Runner,knownHosts:string,operation:Runne
 }
 export function runRunner(runner:Runner,password:string|undefined,knownHosts:string,operation:RunnerOperation):Promise<RunnerResult>{
  const invocation=runnerInvocation(runner,knownHosts,operation,Boolean(password));
+ const input=operation.kind==='exec'?operation.desktopInput:undefined;
+ if(input&&(operation.kind!=='exec'||!operation.desktopSetup||runner.platform!=='windows'||operation.environment!=='windows'||
+    input.length>4*1024*1024))throw Error('Invalid desktop package stream');
+ const setupTimeout='desktopSetup' in operation&&operation.desktopSetup
+   ? Math.min(45000,Math.max(1,operation.desktopTimeoutMs??45000)):600000;
  return new Promise((resolve,reject)=>{
-  const child=spawn(password?'sshpass':invocation.program,password?['-d','3',invocation.program,...invocation.args]:invocation.args,{detached:process.platform!=='win32',stdio:['ignore','pipe','pipe',password?'pipe':'ignore']});
+  const child=spawn(password?'sshpass':invocation.program,password?['-d','3',invocation.program,...invocation.args]:invocation.args,{detached:process.platform!=='win32',stdio:[input?'pipe':'ignore','pipe','pipe',password?'pipe':'ignore']});
   let stdout='',stderr='',size=0,failure:string|undefined;
   const kill=()=>{
    // sshpass starts SSH in a new session. Include descendants before killing the wrapper.
@@ -43,11 +48,16 @@ export function runRunner(runner:Runner,password:string|undefined,knownHosts:str
    try{if(process.platform!=='win32'&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}
   };
   const fail=(message:string)=>{failure=message;kill();child.stdout?.destroy();child.stderr?.destroy();clearTimeout(timer);reject(new Error(message));};
-  const timer=setTimeout(()=>{fail('Remote operation timed out');},operation.kind==='test'||operation.kind==='exec'&&operation.checkDesktop?20000:'desktopSetup' in operation&&operation.desktopSetup?45000:600000);
+  const timer=setTimeout(()=>{fail('Remote operation timed out');},operation.kind==='test'||operation.kind==='exec'&&operation.checkDesktop?20000:setupTimeout);
   const collect=(chunk:Buffer,out:boolean)=>{size+=chunk.length;if(size>1024*1024){fail('Remote output exceeded 1 MiB');return;}if(out)stdout+=chunk.toString();else stderr+=chunk.toString();};
   child.stdout!.on('data',c=>collect(c,true));child.stderr!.on('data',c=>collect(c,false));
   child.on('error',()=>{clearTimeout(timer);reject(new Error('SSH could not start; install openssh-client and sshpass on the Host for password authentication'));});
   child.on('close',code=>{clearTimeout(timer);if(failure)reject(new Error(failure));else resolve({code:code??1,stdout,stderr});});
+  if(input){
+   // Package bytes travel on stdin. sshpass reads only its dedicated fd 3.
+   child.stdin!.on('error',()=>fail('Desktop package stream interrupted'));
+   child.stdin!.end(input);
+  }
   if(password){const pipe=child.stdio[3] as Writable;pipe.on('error',()=>undefined);pipe.end(password+'\n');}
  });
 }

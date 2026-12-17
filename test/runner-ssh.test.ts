@@ -69,3 +69,24 @@ it('uses native POSIX SSH on macOS without PowerShell or WSL',()=>{
  expect(command.args.at(-1)).toBe("cd -- '/tmp/a'\\'' b' && sh -lc 'uname -s'");
  expect(command.args.join(' ')).not.toMatch(/powershell|wsl.exe/i);
 });
+
+it('keeps binary desktop package stdin separate from the password descriptor',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'coffee-stream-'));
+  const script=`#!${process.execPath}
+const fs=require('fs');
+if(fs.readFileSync(3,'utf8')!=='fixture-only\\n')process.exit(2);
+process.stdout.write(fs.readFileSync(0).toString('hex'));
+`;
+  await writeFile(join(root,'sshpass'),script,{mode:0o700});
+  vi.stubEnv('PATH',root+':'+process.env.PATH);
+  try{
+    const result=await runRunner({...runner,platform:'windows',workdir:''},'fixture-only',join(root,'known_hosts'),{
+      kind:'exec',environment:'windows',desktopSetup:true,desktopInput:Buffer.from([0,13,10,26,255]),
+      command:'[Console]::OpenStandardInput()'
+    });
+    expect(result).toEqual({code:0,stdout:'000d0a1aff',stderr:''});
+  }finally{
+    vi.unstubAllEnvs();
+    await rm(root,{recursive:true,force:true});
+  }
+});

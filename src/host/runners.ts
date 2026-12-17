@@ -1,4 +1,4 @@
-import {launchWindows} from './desktop/launch.js';
+import {launchWindows,type DesktopTransfer} from './desktop/launch.js';
 import {pairWindows,type Enrollment} from './desktop/enrollment.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,rename,rm,chmod} from 'node:fs/promises';
@@ -36,10 +36,10 @@ export class RunnerManager {
  private target(row:Runner,device?:string){
   const revision=this.revision(row),generation=this.changes;
   return {purpose:this.purpose,revision,device,windows:row.platform==='windows',
-   launch:(id:string)=>launchWindows(id,async operation=>{
+   launch:(id:string,current?:()=>boolean)=>launchWindows(id,async operation=>{
     if(generation!==this.changes)throw Error('target_changed');
     return this.run(row.id,operation,revision);
-   }),
+   },current,this.desktopTransfer),
    pair:(issuer:Enrollment)=>this.serial(async()=>{
     const current=(await this.rows()).find(r=>r.id===row.id);
     if(!current||current.platform!=='windows'||generation!==this.changes||revision!==this.revision(current))throw Error('target_changed');
@@ -92,10 +92,10 @@ export class RunnerManager {
  }
  private cliRefreshed=false;
  private readonly conversations=new Map<string,RunnerManager>();
- constructor(root:string,private readonly purpose:'testing'|'sshme'='testing'){this.root=resolve(root);this.configPath=join(this.root,'runners.json');}
+ constructor(root:string,private readonly purpose:'testing'|'sshme'='testing',private readonly desktopTransfer?:DesktopTransfer){this.root=resolve(root);this.configPath=join(this.root,'runners.json');}
  forConversation(id:unknown):RunnerManager {
   if(this.purpose!=='sshme'||typeof id!=='string'||! /^[a-zA-Z0-9_-]{1,128}$/.test(id))throw new Error('A valid conversation is required for SSHME');
-  let manager=this.conversations.get(id);if(!manager){manager=new RunnerManager(join(this.root,'conversations',id),'sshme');this.conversations.set(id,manager);}return manager;
+  let manager=this.conversations.get(id);if(!manager){manager=new RunnerManager(join(this.root,'conversations',id),'sshme',this.desktopTransfer);this.conversations.set(id,manager);}return manager;
  }
  private testingInstruction():string {
   return `Read ${this.configPath} only when the current request requires remote execution or testing. Do not run tests on this Linux host.`;

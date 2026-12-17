@@ -229,8 +229,8 @@ async function run(selectedRole: Role): Promise<void> {
 
     const codexCommand=process.env.PI_COFFEE_CODEX_COMMAND ?? process.env.PI_COFFEE_CODEX_BIN ?? (agent==="codex" ? "codex" : undefined);
     const bookkeeping=controlRoot??sessionDir ?? join(cwd,".pi-coffee");
-    const runners=new RunnerManager(controlRoot?join(controlRoot,"runners"):sessionDir ? join(sessionDir,"runners") : join(homedir(),".local/share/pi-coffee/runners",...(user ? ["users",user] : ["default"])));
-    const sshme=new RunnerManager(join(runners.root,'sshme'),'sshme');
+    const runners=new RunnerManager(controlRoot?join(controlRoot,"runners"):sessionDir ? join(sessionDir,"runners") : join(homedir(),".local/share/pi-coffee/runners",...(user ? ["users",user] : ["default"])),'testing',transfer);
+    const sshme=new RunnerManager(join(runners.root,'sshme'),'sshme',transfer);
     const instructions=async(id?:string)=>{const task=id?await workspaces.lookup(id):undefined;if(task?.workspaceKind==='chat')return undefined;return [hostSessionInstructions(accountGuidance),task?await workspaces.forkInstructionForCwd(task.cwd):undefined].filter(Boolean).join('\n');};
     const codexOptions={nativeCustody,protectedProvider:scopeTransports?.codex?.provider,allowedModels:scopeTransports?.codex?.models,env:{...deniedGitHub,...(scopeRoot?{CODEX_SQLITE_HOME:join(scopeRoot,'codex')}:{})},instructions,cliPath:codexCommand,codexHome:scopeRoot?join(scopeRoot,'codex'):process.env.PI_COFFEE_CODEX_HOME,model:process.env.PI_COFFEE_CODEX_MODEL ?? (agent==="codex" ? process.env.PI_COFFEE_MODEL : undefined),reasoningEffort:process.env.PI_COFFEE_CODEX_EFFORT,sandbox:codexSandbox as "read-only"|"workspace-write"|"danger-full-access",approvalPolicy:codexApproval as "never"|"on-request"|"untrusted",idleTimeoutMs,args:envList("PI_COFFEE_CODEX_ARGS",":")};
     const codexVersion=codexCommand?(ordinary?await ordinary.codexVersion(codexCommand,{cwd,env:{...codexOptions.env,...(codexOptions.codexHome?{CODEX_HOME:codexOptions.codexHome}:{})}}):await codexRecoveryVersion(codexCommand)):'unknown';

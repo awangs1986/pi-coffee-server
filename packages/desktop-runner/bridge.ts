@@ -348,7 +348,8 @@ export class DesktopBridge {
         if(!this.links.has(device)&&target.launch&&this.devices.get(device)?.scope===scope){
           let launch=this.launching.get(device);
           if(!launch){
-            launch=target.launch(device).then(async failure=>{
+            const current=()=>!res.destroyed&&!channel.stopped&&channel.target===target;
+            launch=target.launch(device,current).then(async failure=>{
               if(failure)return failure;
               for(let n=0;n<100&&!this.links.has(device)&&this.enabled;n++)
                 await new Promise(done=>setTimeout(done,100));

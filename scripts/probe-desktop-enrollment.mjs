@@ -19,12 +19,14 @@ const profile=execFileSync('wslpath',['-w',root],{encoding:'utf8'}).trim();
 const bridge=new DesktopBridge({root:local,bind:process.env.COFFEE_DESKTOP_TEST_IP||'127.0.0.1',port:0});
 try{
  await bridge.start();
- const exec=async script=>{
+ const exec=async (script,input)=>{
   const command="$ErrorActionPreference='Stop'; $env:LOCALAPPDATA='"+profile+"'; "+script;
   const encoded=Buffer.from(command,'utf16le').toString('base64');
   assert.ok(encoded.length<7100,'command too long for Windows SSH');
-  const {stdout}=await promisify(execFile)(shell,['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{cwd:root,encoding:'utf8',timeout:45000});
-  return stdout;
+  const execution=promisify(execFile)(shell,['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{cwd:root,encoding:'utf8',timeout:45000});
+  execution.child.stdin.on('error',()=>{});
+  execution.child.stdin.end(input);
+  return (await execution).stdout;
  };
  const id=await pairWindows(exec,bridge.enrollment('a'));
  const config=JSON.parse(await readFile(join(root,'.coffee-desktop','device.json'),'utf8'));
@@ -37,13 +39,16 @@ try{
  if(process.argv.includes('--launch')){
   const result=await launchWindows(id,async op=>{
    if(op.kind==='upload'){
+    if(process.argv.includes('--stream')||process.argv.includes('--parts'))return {code:255,stderr:'SFTP offline'};
     const destination=execFileSync('wslpath',['-u',op.remote],{encoding:'utf8'}).trim();
     assert.ok(destination.startsWith(root+'/'));
     await copyFile(op.local,destination);
     return {code:0};
    }
    assert.equal(op.kind,'exec');
-   return {code:0,stdout:await exec(op.command)};
+   if(op.desktopInput&&process.argv.includes('--parts'))return {code:255,stderr:'stdin offline'};
+   if(op.command.includes('FromBase64String')&&process.argv.includes('--stream'))throw Error('Unexpected parts fallback');
+   return {code:0,stdout:await exec(op.command,op.desktopInput)};
   });
   assert.equal(result,undefined);
   for(let n=0;n<90;n++){

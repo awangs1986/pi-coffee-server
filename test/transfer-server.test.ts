@@ -244,3 +244,27 @@ describe("TransferServer (LocalSend v2)", () => {
     expect(sanitizeFileName("   ")).toBe("file");
   });
 });
+
+it('serves one desktop package once without granting workspace downloads', async () => {
+  const {base,token}=await start();
+  const bytes=Buffer.from([80,75,3,4,0,255]);
+  const offer=server!.offerDesktopPackage(bytes,()=>true)!;
+  expect(offer.url).toBe(base+'/desktop-package');
+  expect(offer.url).not.toContain(offer.ticket);
+  const headers={authorization:'Bearer '+offer.ticket};
+  expect((await fetch(offer.url,{headers:{authorization:'Bearer '+token}})).status).toBe(404);
+  expect((await fetch(offer.url+'?fileId=elsewhere',{headers})).status).toBe(404);
+  const attempts=await Promise.all([fetch(offer.url,{headers}),fetch(offer.url,{headers})]);
+  expect(attempts.map(r=>r.status).sort()).toEqual([200,404]);
+  expect(Buffer.from(await attempts.find(r=>r.ok)!.arrayBuffer())).toEqual(bytes);
+  const withdrawn=server!.offerDesktopPackage(bytes,()=>true)!;
+  withdrawn.revoke();
+  expect(server!.offerDesktopPackage(bytes,()=>false)).toBeUndefined();
+  let current=true;
+  const expired=server!.offerDesktopPackage(bytes,()=>current)!;
+  current=false;
+  for(const grant of [withdrawn,expired]){
+    const response=await fetch(grant.url,{headers:{authorization:'Bearer '+grant.ticket}});
+    expect(response.status).toBe(404);
+  }
+});
