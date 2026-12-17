@@ -1,7 +1,7 @@
-# Desktop Runner 0.3.0 (built in)
+# Desktop Runner 0.3.1 (built in)
 
 See [built-in computer use](../../docs/spec/computer-use-core.md) for SSHME, Work test computers and native agent support.
-Use Windows companion 0.3.0 for the [realtime controls](../../docs/spec/desktop-realtime.md).
+Use Windows companion 0.3.1 for the [realtime controls](../../docs/spec/desktop-realtime.md).
 The existing v2 pairing is retained. Older v2 devices only implement the original commands. Discard the unmerged 0.1.0 preview, install into a fresh folder and pair again.
 
 The Host includes this bridge; no Pi extension, MISHU, reverse proxy or second
@@ -102,3 +102,16 @@ profile marker. Interactive runs require a visible WinForms window. Passing
 `--synthetic` explicitly replaces only that window and its driver with a
 memory form. This does not qualify Windows UI Automation, graphics capture,
 a product application or autonomous model tool selection.
+
+### Managed Windows targets in 1.38
+
+For Windows SSHME and the configured Windows test computer, Host provisions
+the paired assistant on first inspect. The following manual pairing instructions
+remain applicable to standalone machines. No manual pairing is required for
+the managed path. The desktop must be logged in and unlocked.
+
+The immutable coffee-031.zip is built from awangs1986/pi-coffee
+commit b207aeef38c225abc45b9301b2e4be44719c61c8, packages/desktop-runner.
+From that package, install the locked dependencies and run
+`python3 pack-windows.py coffee-031.zip`. Keep the archive and the digest in
+src/host/desktop/launch.ts together. The built artifact includes the ws license.

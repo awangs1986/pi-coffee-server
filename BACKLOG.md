@@ -1,3 +1,4 @@
+- Server 1.38 · [按需启动 Windows 助手与自动选窗](docs/spec/computer-use-core.md) · #204 · Windows 0.3.1 评审版。
 - Server 1.37 · [Windows SSHME 与 Work 测试机自动配对](docs/spec/computer-use-core.md) · #204 · 评审版，未上线。
 - Server 1.36 · [内置 Computer Use](docs/spec/computer-use-core.md) · [#182](https://github.com/awangs1986/pi-coffee-server/issues/182) / #203–#207 · Codex and Pi, Windows companion 0.3.0. Source candidate.
 - Server 1.34 source candidate · [Desktop Runner realtime](docs/spec/desktop-realtime.md) · [Server #195](https://github.com/awangs1986/pi-coffee-server/issues/195). Windows 0.2.0 game test port, bounded visual comparison, guarded capture and routines. Keep [#182](https://github.com/awangs1986/pi-coffee-server/issues/182) open for the broader desktop roadmap. [Acceptance](docs/reviews/desktop-realtime-20261216.md) and production activation remain separate.

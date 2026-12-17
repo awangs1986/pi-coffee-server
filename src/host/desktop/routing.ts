@@ -28,7 +28,7 @@ export function remoteGuidance(scope:string,sources:Sources,desktop?:DesktopBrid
     const purpose=target?.purpose??attached;
     const prefix=(task?.engine??'pi')==='pi'?'coffee_desktop_':'coffee_desktop.';
     const instruction=target&&!target.windows?'Desktop sharing requires the Windows assistant.':
-      purpose?'For GUI on this '+purpose+' target use '+prefix+'inspect first. Windows pairs automatically on inspect, even if status is unpaired. Set requestControl for edits. Check the result before continuing.':'';
+      purpose?'For GUI on this '+purpose+' target use '+prefix+'inspect first. Windows pairs and starts its assistant on inspect, even if unpaired. Select the intended app with window. Resolve ambiguity using the returned ids. Set requestControl for edits. Check the result before continuing.':'';
     return {revision:JSON.stringify([testing?.revision,purpose,target?.revision]),text:[testing?.text,instruction&&instruction+
       ' SSH is for commands and files only. Never use shell input or replay uncertain actions.'].filter(Boolean).join('\n')};
   };

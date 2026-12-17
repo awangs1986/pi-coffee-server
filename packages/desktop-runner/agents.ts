@@ -6,8 +6,8 @@ export type AutoWindow={device:string;epoch:string};
 export type WindowRequest={auto?:AutoWindow;id:string;upgrade?:string;purpose:Purpose;access:'view'|'control';until:number};
 type Decision={grant?:string;reason?:string};
 export type Identity={changed?:(request:WindowRequest|null)=>void;scope:string;task:string;engine:'codex'|'pi';generation:string;current:()=>Promise<boolean>};
-export type Target={device?:string;pair?:(issuer:import('../../src/host/desktop/enrollment.js').Enrollment)=>Promise<string>;purpose:'testing'|'sshme';revision:string;windows:boolean;match:(marker:string)=>Promise<()=>Promise<boolean>>};
-export type Channel=Identity & {target?:Target;token:string;ready:boolean;inventoryFailed?:boolean;pending?:{public:WindowRequest;finish:(decision:Decision)=>void}};
+export type Target={launch?:(device:string)=>Promise<string|undefined>;device?:string;pair?:(issuer:import('../../src/host/desktop/enrollment.js').Enrollment)=>Promise<string>;purpose:'testing'|'sshme';revision:string;windows:boolean;match:(marker:string)=>Promise<()=>Promise<boolean>>};
+export type Channel=Identity & {stopped?:boolean;target?:Target;token:string;ready:boolean;inventoryFailed?:boolean;pending?:{public:WindowRequest;finish:(decision:Decision)=>void}};
 export const taskKey=(scope:string,task:string)=>JSON.stringify([scope,task]);
 
 /** An Agent channel can ask for a window. It has no device grant of its own. */

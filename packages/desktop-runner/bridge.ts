@@ -31,6 +31,7 @@ export class DesktopBridge {
   private readonly sockets=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false});
   private readonly codes=new Map<string,{scope:string;until:number}>();
   private readonly devices=new Map<string,Device>();
+  private readonly launching=new Map<string,Promise<string|undefined>>();
   private readonly links=new Map<string,Socket>();
   private readonly agents=new AgentChannels(({scope,task})=>this.stop(scope,task),({scope,task,engine})=>{
     const grant=this.grants.get(key(scope,task));
@@ -252,6 +253,8 @@ export class DesktopBridge {
     this.grants.delete(key(g.scope,g.task));
     // Only the explicit exchange of this very lease can keep its upgrade alive.
     const choice=this.agents.get(g.scope,g.task)?.pending;
+    const owner=this.agents.get(g.scope,g.task);
+    if(reason!=='upgrade'&&owner?.target?.launch)owner.stopped=true;
     if(choice?.public.upgrade===g.id&&reason!=='upgrade')choice.finish({reason:'cancelled'});
     g.accept?.(false);
     g.pending?.done({status:'effect_unknown',reason:'desktop_stopped'});
@@ -333,6 +336,7 @@ export class DesktopBridge {
     if(tool==='inspect'&&(!grant||upgrade)){
       if(channel.target&&!channel.target.windows)return {status:'refused',reason:'windows_required'};
       const target=channel.target;
+      if(channel.stopped&&target?.launch)return {status:'refused',reason:'desktop_stopped',next:'Wait for a new user request.'};
       let auto;
       if(target&&(target.device||target.pair)){
         let device=target.device;
@@ -341,6 +345,21 @@ export class DesktopBridge {
           catch(error){return {status:'refused',reason:error instanceof Error&&error.message==='desktop_profile_conflict'?'desktop_profile_conflict':'desktop_pairing_failed'};}
         }
         if(res.destroyed||channel.target!==target||!await this.agents.valid(channel))return {status:'refused',reason:'target_changed'};
+        if(!this.links.has(device)&&target.launch&&this.devices.get(device)?.scope===scope){
+          let launch=this.launching.get(device);
+          if(!launch){
+            launch=target.launch(device).then(async failure=>{
+              if(failure)return failure;
+              for(let n=0;n<100&&!this.links.has(device)&&this.enabled;n++)
+                await new Promise(done=>setTimeout(done,100));
+              return this.links.has(device)?undefined:'desktop_start_timeout';
+            }).catch(()=>'desktop_launch_failed').finally(()=>this.launching.delete(device!));
+            this.launching.set(device,launch);
+          }
+          const reason=await launch;
+          if(reason)return {status:'refused',reason};
+          if(res.destroyed||channel.target!==target||!await this.agents.valid(channel))return {status:'refused',reason:'target_changed'};
+        }
         const link=this.links.get(device);
         if(!link||link.device.scope!==scope)return {status:'refused',reason:'desktop_offline',next:'Paired. No window shared by the Windows companion. Do not wait for a browser picker.'};
         if(requestControl===true&&link.maxAccess!=='control')return {status:'refused',reason:'device_view_only'};
@@ -387,6 +406,7 @@ export class DesktopBridge {
     if(!channel)return;
     if(channel.pending&&(channel.target?.revision!==target?.revision||channel.target?.purpose!==target?.purpose))
       channel.pending.finish({reason:'target_changed'});
+    channel.stopped=false;
     channel.target=target;
   }
   live(scope:string,task:string){return this.agents.get(scope,task)?.ready===true;}

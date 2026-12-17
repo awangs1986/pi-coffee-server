@@ -38,4 +38,4 @@ await cp(resolve(root,'src/host/pi-native-audit.mjs'),resolve(root,'dist/src/hos
 await cp(resolve(root, 'src/host/git-email-privacy.mjs'), resolve(root, 'dist/src/host/git-email-privacy.mjs'));
 
 await mkdir(resolve(root,'dist/packages/desktop-runner'),{recursive:true});
-for(const name of ['package.json','README.md'])await cp(resolve(root,'packages/desktop-runner',name),resolve(root,'dist/packages/desktop-runner',name));
+for(const name of ['package.json','README.md','coffee-031.zip'])await cp(resolve(root,'packages/desktop-runner',name),resolve(root,'dist/packages/desktop-runner',name));

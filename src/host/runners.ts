@@ -1,3 +1,4 @@
+import {launchWindows} from './desktop/launch.js';
 import {pairWindows,type Enrollment} from './desktop/enrollment.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,rename,rm,chmod} from 'node:fs/promises';
@@ -35,6 +36,10 @@ export class RunnerManager {
  private target(row:Runner,device?:string){
   const revision=this.revision(row),generation=this.changes;
   return {purpose:this.purpose,revision,device,windows:row.platform==='windows',
+   launch:(id:string)=>launchWindows(id,async operation=>{
+    if(generation!==this.changes)throw Error('target_changed');
+    return this.run(row.id,operation,revision);
+   }),
    pair:(issuer:Enrollment)=>this.serial(async()=>{
     const current=(await this.rows()).find(r=>r.id===row.id);
     if(!current||current.platform!=='windows'||generation!==this.changes||revision!==this.revision(current))throw Error('target_changed');
@@ -195,10 +200,11 @@ export class RunnerManager {
    return {runner:view(row)};
   });
  }
- async run(id:string,operation:RunnerOperation){
+ async run(id:string,operation:RunnerOperation,expectedRevision?:string){
   // Serialize credential reads against replacement/deletion; execution itself does not block saves.
   const {runner,password}=await this.serial(async()=>{
    const row=(await this.rows()).find(r=>r.id===id);if(!row)throw new Error('Unknown runner');
+   if(expectedRevision&&this.revision(row)!==expectedRevision)throw Error('target_changed');
    return {runner:{...row,...validate(row)},password:row.credentialFile?await readFile(row.credentialFile,'utf8'):undefined};
   });
   return runRunner(runner,password,join(this.root,'known_hosts'),operation);

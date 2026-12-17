@@ -1,3 +1,4 @@
+- Server 1.38 · [按需启动 Windows 助手与自动选窗](spec/computer-use-core.md) · #204 · Windows 0.3.1 评审版。
 - Server 1.37 · [Windows SSHME 与 Work 测试机自动配对](spec/computer-use-core.md) · #204 · 评审版，未上线。
 - Server 1.22 [optional MISHU installation and default-off execution](spec/mishu.md), [Server #122](https://github.com/awangs1986/pi-coffee-server/issues/122).
 

@@ -257,7 +257,7 @@ it.each(['testing','sshme'] as const)('binds an automatic %s request to the exac
  const other=await share(rig);
  const agent=(await rig.host.desktopAgent(undefined,'task'))!;
  agent.reportToolsReady(true);
- rig.desktop.select('','task',{purpose,revision:'a',windows:true,...(purpose==='testing'?{pair:async()=>select.device}:{device:select.device}),match:async()=>async()=>true});
+ rig.desktop.select('','task',{purpose,revision:'a',windows:true,launch:async()=>undefined,...(purpose==='testing'?{pair:async()=>select.device}:{device:select.device}),match:async()=>async()=>true});
  const reading=desktopRequest(agent,'inspect',{});
  await expect.poll(async()=>(await rig.api('list')).data.request?.id).toBeTruthy();
  const request=(await rig.api('list')).data.request;
@@ -265,6 +265,9 @@ it.each(['testing','sshme'] as const)('binds an automatic %s request to the exac
  expect((await rig.api('connect',{...other.select,purpose,requestId:request.id,access:'view'})).status).toBe(409);
  expect((await rig.api('connect',{...select,purpose,requestId:request.id,access:'view'})).status).toBe(200);
  expect(await reading).toMatchObject({status:'observed',access:'view'});
+ const grant=(await rig.api('list')).data.active;
+ await rig.api('stop',{grant:grant.id});
+ expect(await desktopRequest(agent,'inspect',{})).toMatchObject({reason:'desktop_stopped'});
 });
 
 it('pairs on first Work inspect without SSHME, does not wait for a picker when the companion is offline',async()=>{
@@ -310,4 +313,20 @@ it('removes incomplete enrollment if the remote write fails',async()=>{
  const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1',publicKeyEncoding:{type:'spki',format:'pem'}});
  await expect(desktop.enrollment('').issue(publicKey,'test-pc',async()=>{throw Error('offline');})).rejects.toThrow('offline');
  expect((await api('list')).data.devices).toEqual([]);
+});
+
+it.each(['testing','sshme'] as const)('starts a missing assistant on %s only when inspect needs it',async purpose=>{
+ const rig=await setup();
+ const agent=(await rig.host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(true);
+ const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1',publicKeyEncoding:{type:'spki',format:'pem'}});
+ const device=await rig.desktop.enrollment('').issue(publicKey,'Fixture',async()=>{});
+ let starts=0;
+ rig.desktop.select('','task',{purpose,revision:'one',windows:true,device,match:async()=>async()=>true,
+  launch:async()=>{starts++;return 'desktop_login_required';}});
+ await desktopRequest(agent,'status',{});
+ expect(starts).toBe(0);
+ expect(await desktopRequest(agent,'inspect',{})).toMatchObject({status:'refused',reason:'desktop_login_required'});
+ expect(starts).toBe(1);
+ expect((await rig.api('list')).data.request).toBeFalsy();
 });
