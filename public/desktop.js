@@ -58,6 +58,27 @@ export function initDesktop({context,onOpen,notify}){
       .catch(()=>notify('停止回执未收到，授权将超时失效。可在目标机按 Ctrl+Alt+F9 停止。'))
       .finally(()=>{if(lease?.id===issued.id)drop();});
   }
+  const connecting=new Set();
+  let visibilityEpoch=0;
+  async function connectTarget(ticket){
+    if(connecting.has(ticket.id)||document.hidden||!same(ticket.ctx))return;
+    const visibleAt=visibilityEpoch;
+    connecting.add(ticket.id);
+    try{
+      const result=await send('connect',{conversationId:ticket.ctx.id,requestId:ticket.id,purpose:ticket.purpose,
+        access:ticket.access,device:ticket.auto.device,epoch:ticket.auto.epoch});
+      if(visibleAt!==visibilityEpoch||!same(ticket.ctx)||document.hidden||intent&&intent.id!==ticket.id){
+        stop({...result,ctx:ticket.ctx});return;
+      }
+      if(intent?.id===ticket.id)present(null);
+      watch(result,ticket.ctx);
+    }catch(error){
+      if(intent?.id===ticket.id&&same(ticket.ctx)){
+        notify(error.message);
+        decline();
+      }
+    }finally{connecting.delete(ticket.id);}
+  }
   function present(request){
     clearTimeout(expires);
     const previous=intent;
@@ -67,6 +88,13 @@ export function initDesktop({context,onOpen,notify}){
     el('request').hidden=!intent;
     if(previous&&dialog.open&&route?.requestId===previous.id&&intent?.id!==previous.id&&!busy)dialog.close();
     if(!intent)return;
+    if(intent.auto&&['sshme','testing'].includes(intent.purpose)){
+      el('request').hidden=true;
+      const ticket=intent;
+      expires=setTimeout(()=>{if(intent===ticket)present(null);},Math.max(0,ticket.until-Date.now()));
+      void connectTarget(ticket);
+      return;
+    }
     el('message').textContent=target(intent.purpose)+' · '+(intent.upgrade?'需要从查看改为操作':intent.access==='control'?'需要操作窗口，默认仅查看':'需要查看窗口')+'。确认后继续当前任务。';
     el('review').textContent=intent.upgrade?'查看授权':'选择窗口';
     const ticket=intent;
@@ -141,6 +169,7 @@ export function initDesktop({context,onOpen,notify}){
         const summary=[row.name,row.online?row.window:'离线',row.busy?'已占用':''].filter(Boolean).join(' · ');
         return new Option(summary,row.id);
       }));
+      if(!rows.length)select.add(new Option('暂无已配对设备，Windows SSH 连接可自动配对',''));
       if(active){select.value=active.device;access.value=route?.upgrade?'control':active.access;}
       if(route?.upgrade){status('仅对已共享的同一窗口提升权限。确认后会重新读取窗口，再继续任务。');return;}
       status(active?(active.ready?'当前对话正在使用桌面。':'正在准备桌面工具。'):!rows.length?'请先配对电脑并分享窗口。':
@@ -180,12 +209,14 @@ export function initDesktop({context,onOpen,notify}){
   live.onclick=()=>stop();
   dialog.addEventListener('close',()=>{epoch++;busy=false;owner=null;route=null;clearCode();});
   function leave(){
+    visibilityEpoch++;
     // Invalidate even when the tab becomes visible before connect completes.
     // Keep the pairing screen available while the user switches to Windows.
     if(approving===epoch){epoch++;if(dialog.open)dialog.close();}
     decline();stop();
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)leave();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&intent?.auto)void connectTarget(intent);});
   window.addEventListener('pagehide',leave);
   return {open,sync,present};
 }

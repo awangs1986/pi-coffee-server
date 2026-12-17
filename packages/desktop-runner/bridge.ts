@@ -167,6 +167,30 @@ export class DesktopBridge {
     this.writes=work.catch(()=>{});
     return work;
   }
+  enrollment(scope:string):import('../../src/host/desktop/enrollment.js').Enrollment{
+    return {
+      existing:(id,fingerprint)=>{
+        const device=this.devices.get(id);
+        return !!device&&device.scope===scope&&device.fingerprint===fingerprint;
+      },
+      issue:async(publicKey,name,install)=>{
+        if(!this.enabled||!validText(name,64))throw Error('desktop_unavailable');
+        const id=randomUUID(),cert=await this.tls!.issue(publicKey,id);
+        await this.persist(devices=>{
+          if([...devices.values()].filter(d=>d.scope===scope).length>=16)throw Error('desktop_limit');
+          devices.set(id,{id,name,scope,fingerprint:cert.fingerprint});
+        });
+        try{
+          await install({id,name,url:'wss://'+this.config.bind+':'+this.port,fingerprint:this.tls!.fingerprint,cert:cert.pem});
+          return id;
+        }catch(error){
+          await this.persist(devices=>{devices.delete(id);});
+          const link=this.links.get(id);if(link)this.drop(link);
+          throw error;
+        }
+      }
+    };
+  }
   private async enroll(ws:WebSocket,hello:{code:string;name:string;publicKey:string}){
     const ticket=this.codes.get(hello.code);
     if(!ticket||ticket.until<Date.now()||!validText(hello.name,64)||typeof hello.publicKey!=='string'||hello.publicKey.length>1024)throw Error();
@@ -308,7 +332,22 @@ export class DesktopBridge {
       return {status:'refused',reason:'device_view_only',next:'Allow actions on the Windows assistant before requesting control.'};
     if(tool==='inspect'&&(!grant||upgrade)){
       if(channel.target&&!channel.target.windows)return {status:'refused',reason:'windows_required'};
-      const decision=await this.agents.ask(channel,grant?.purpose??channel.target?.purpose??'standalone',requestControl===true,res,grant?.id);
+      const target=channel.target;
+      let auto;
+      if(target&&(target.device||target.pair)){
+        let device=target.device;
+        if(!device){
+          try{device=await target.pair!(this.enrollment(scope));}
+          catch(error){return {status:'refused',reason:error instanceof Error&&error.message==='desktop_profile_conflict'?'desktop_profile_conflict':'desktop_pairing_failed'};}
+        }
+        if(res.destroyed||channel.target!==target||!await this.agents.valid(channel))return {status:'refused',reason:'target_changed'};
+        const link=this.links.get(device);
+        if(!link||link.device.scope!==scope)return {status:'refused',reason:'desktop_offline',next:'Paired. No window shared by the Windows companion. Do not wait for a browser picker.'};
+        if(requestControl===true&&link.maxAccess!=='control')return {status:'refused',reason:'device_view_only'};
+        if(!link.marker||grant&&grant.link!==link)return {status:'refused',reason:'target_changed'};
+        auto={device,epoch:link.epoch};
+      }
+      const decision=await this.agents.ask(channel,grant?.purpose??channel.target?.purpose??'standalone',requestControl===true,res,grant?.id,auto);
       if(!decision.grant)return {status:'refused',reason:decision.reason};
       grant=this.grants.get(key(scope,task));
       if(!grant||grant.id!==decision.grant)return {status:'refused',reason:'expired'};
@@ -438,6 +477,7 @@ export class DesktopBridge {
     const pending=agent?.pending?.public;
     if(body.requestId!==undefined||pending){
       if(!agent?.ready||!pending||pending.id!==body.requestId||pending.until<=Date.now())throw Error('本次桌面请求已结束');
+      if(pending.auto&&(pending.auto.device!==id||pending.auto.epoch!==body.epoch||pending.access!==body.access))throw Error('自动连接目标已改变');
       if(body.purpose!==undefined&&body.purpose!==pending.purpose)throw Error('当前请求的电脑已改变');
     }
     const purpose=pending?.purpose??body.purpose??'standalone';

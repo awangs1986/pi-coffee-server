@@ -41,7 +41,10 @@ const {execFileSync}=require('node:child_process');
 const cmd=process.argv.at(-1),host=process.argv.at(-2);
 if(host!=='${route==='testing'?'test':'home'}.invalid')process.exit(2);
 const source=Buffer.from(cmd.match(/-EncodedCommand ([^ )]+)/)?.[1]??'','base64').toString('utf16le');
-if(source.includes('coffee-desktop-match')){
+if(source.includes('device.json')){
+ const data=JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname,'tls','devices.json'),'utf8'))[0];
+ console.log('existing '+data.id+' '+data.fingerprint);
+}else if(source.includes('coffee-desktop-match')){
  const marker=source.match(/[0-9a-f-]{36}/)?.[0];
  if(!marker)process.exit(1);
  const check="if(Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA '.coffee-desktop/"+marker+"') -PathType Leaf){Write-Output 'coffee-desktop-match'}";
@@ -155,11 +158,13 @@ try{
   await page.locator('#sshme-username').fill('sample');
   await page.locator('#sshme-connect').click();
  }
+ if(route==='standalone'){
  for(let n=0;n<200&&!failure&&!(await page.locator('#desktop-review').isVisible());n++)await delay(100);
  if(failure)throw failure;
  await page.locator('#desktop-review').click();
  await page.locator('#desktop-access:enabled').selectOption('control');
  await page.locator('#desktop-connect:enabled').click();
+ }
  for(let n=0;n<200&&!failure&&!verified;n++)await delay(100);
  assert.ifError(failure);
  assert.ok(verified&&observed);

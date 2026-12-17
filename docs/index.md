@@ -1,3 +1,4 @@
+- Server 1.37 · [Windows SSHME 与 Work 测试机自动配对](spec/computer-use-core.md) · #204 · 评审版，未上线。
 - Server 1.22 [optional MISHU installation and default-off execution](spec/mishu.md), [Server #122](https://github.com/awangs1986/pi-coffee-server/issues/122).
 
 - Codex 0.170.0 / GPT-6.2 candidate, [Server #168](https://github.com/awangs1986/pi-coffee-server/issues/168): [native defaults contract](spec/native-agent-engines.md#codex-01700-and-gpt-62-defaults--2026-11-18), [qualification and activation limits](reviews/codex-0170-sol62-20261118.md). Sol 6.2 / medium is the prepared new-task default; existing task settings remain authoritative. Installation is not loaded-Host activation.

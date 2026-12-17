@@ -131,3 +131,20 @@ it('does not resume a pending approval when the tab is hidden and restored befor
   expect(node('dialog').hasAttribute('open')).toBe(false);
  }finally{hidden.mockRestore();}
 });
+
+it.each(['testing','sshme'])('automatically connects a verified %s window once without displaying a device picker',async purpose=>{
+ vi.useFakeTimers();
+ document.documentElement.innerHTML=readFileSync('public/index.html','utf8');
+ const calls:any[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(_path,init)=>{
+  const body=JSON.parse(init.body);calls.push(body);
+  return {ok:true,json:async()=>({id:'lease',device:'bound',purpose,access:'control',ready:true})};
+ }));
+ const controller=initDesktop({context:()=>({id:'task',user:'me',epoch:1}),onOpen:vi.fn(),notify:vi.fn()});
+ const ticket={id:'request',purpose,access:'control',until:Date.now()+60000,auto:{device:'bound',epoch:'window'}};
+ controller.present(ticket);controller.present(ticket);
+ await vi.advanceTimersByTimeAsync(5);
+ expect(calls.filter(c=>c.action==='connect')).toEqual([{action:'connect',conversationId:'task',requestId:'request',purpose,access:'control',device:'bound',epoch:'window'}]);
+ expect(node('dialog').hasAttribute('open')).toBe(false);
+ expect(node('live').hidden).toBe(false);
+});

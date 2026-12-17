@@ -1,3 +1,4 @@
+import {pairWindows,type Enrollment} from './desktop/enrollment.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,rename,rm,chmod} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
@@ -29,11 +30,21 @@ export class RunnerManager {
  private writes:Promise<unknown>=Promise.resolve();
  private testing=false;
  private changes=0;
- private prepared?:{id:string;length:number;digest:string;until:number;target:string;generation:number};
+ private prepared?:{device?:string;id:string;length:number;digest:string;until:number;target:string;generation:number};
  private revision(row:Runner|undefined){return createHash('sha256').update(JSON.stringify(row??null)).digest('hex');}
- private target(row:Runner){
+ private target(row:Runner,device?:string){
   const revision=this.revision(row),generation=this.changes;
-  return {purpose:this.purpose,revision,windows:row.platform==='windows',match:async(marker:string)=>{
+  return {purpose:this.purpose,revision,device,windows:row.platform==='windows',
+   pair:(issuer:Enrollment)=>this.serial(async()=>{
+    const current=(await this.rows()).find(r=>r.id===row.id);
+    if(!current||current.platform!=='windows'||generation!==this.changes||revision!==this.revision(current))throw Error('target_changed');
+    const password=current.credentialFile?await readFile(current.credentialFile,'utf8'):undefined;
+    return pairWindows(async command=>{
+     const result=await runRunner(current,password,join(this.root,'known_hosts'),{kind:'exec',environment:'windows',command,checkDesktop:true});
+     if(result.code!==0)throw Error('desktop_ssh_failed');
+     return result.stdout;
+    },issuer);
+   }),match:async(marker:string)=>{
    const selected=await this.serial(async()=>(await this.rows()).find(r=>r.id===row.id));
    if(this.changes!==generation||this.revision(selected)!==revision)throw Error('远程连接已改变，请重新确认');
    const current=await this.matchDesktop(row.id,marker);
@@ -72,7 +83,7 @@ export class RunnerManager {
   const row=await manager.serial(async()=>(await manager.rows())[0]);
   if(manager.prepared!==prepared||prepared.generation!==manager.changes||prepared.until<Date.now()||manager.revision(row)!==prepared.target)throw expired();
   manager.prepared=undefined;
-  return {target:manager.target(row)};
+  return {target:manager.target(row,prepared.device)};
  }
  private cliRefreshed=false;
  private readonly conversations=new Map<string,RunnerManager>();
@@ -116,7 +127,7 @@ export class RunnerManager {
   return this.testingInstruction();
  });}
  async list(){await this.writes;return {runners:(await this.rows()).map(view)};}
- async handle(input:Record<string,unknown>):Promise<unknown>{
+ async handle(input:Record<string,unknown>,issuer?:Enrollment):Promise<unknown>{
   if(input.action==='list')return this.list();
   if(input.action==='sshme'){
    if(this.purpose!=='sshme')throw new Error('Use the separate SSHME connection');
@@ -127,6 +138,7 @@ export class RunnerManager {
    const tested=await this.handle({action:'test',id:row.id}) as {ok:boolean;message:string;wslReady?:boolean};
    if(!tested.ok)throw new Error(tested.message);
    await this.serial(async()=>{const current=await this.rows();if(JSON.stringify(current.find(r=>r.id===row.id))!==JSON.stringify(row))throw new Error('连接配置已改变，请重新确认');await this.persist(current);});
+   const device=issuer&&row.platform==='windows'?await this.target(row).pair(issuer).catch(()=>undefined):undefined;
    const pointer=`For this explicitly requested assistance only, read the connection configuration at ${this.configPath}.`;
    const latest=(await this.rows()).find(r=>r.id===row.id);
    if(JSON.stringify(latest)!==JSON.stringify(row))throw new Error('连接配置已改变，请重新确认');
@@ -135,7 +147,7 @@ export class RunnerManager {
    const execution=row.platform==='windows'?`Use PowerShell for Windows; WSL is optional and was ${tested.wslReady?'available':'not ready'} during the connection test.`:`Use this ${platform} computer's native POSIX shell through SSH; omit the CLI --env option.`;
    const prompt=`Remote assistance request: ${input.request.trim()}\n\n[SSHME remote assistance]\nThe target is the Web user's ${platform} computer, not your Linux Host. The user confirmed this SSH target: ${target}.\n${pointer}\nRead that configuration and use its CLI with this runner ID; verify the saved endpoint still matches the confirmed target before each operation, and ask the user if it changed. Perform this request on that remote computer, not on the Host. ${execution} Keep passwords out of messages and command arguments. The user authorized the requested assistance, not unrelated changes.`;
    const requestId='web-sshme-'+randomUUID();
-   this.prepared={id:requestId,length:prompt.length,generation:this.changes,digest:createHash('sha256').update(prompt).digest('hex'),until:Date.now()+600000,target:this.revision(row)};
+   this.prepared={device,id:requestId,length:prompt.length,generation:this.changes,digest:createHash('sha256').update(prompt).digest('hex'),until:Date.now()+600000,target:this.revision(row)};
    return {prompt,requestId,message:tested.message};
   }
   if(input.action==='test'){

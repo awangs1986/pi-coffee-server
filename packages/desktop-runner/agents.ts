@@ -2,10 +2,11 @@ import type {ServerResponse} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
 
 export type Purpose='standalone'|'testing'|'sshme';
-export type WindowRequest={id:string;upgrade?:string;purpose:Purpose;access:'view'|'control';until:number};
+export type AutoWindow={device:string;epoch:string};
+export type WindowRequest={auto?:AutoWindow;id:string;upgrade?:string;purpose:Purpose;access:'view'|'control';until:number};
 type Decision={grant?:string;reason?:string};
 export type Identity={changed?:(request:WindowRequest|null)=>void;scope:string;task:string;engine:'codex'|'pi';generation:string;current:()=>Promise<boolean>};
-export type Target={purpose:'testing'|'sshme';revision:string;windows:boolean;match:(marker:string)=>Promise<()=>Promise<boolean>>};
+export type Target={device?:string;pair?:(issuer:import('../../src/host/desktop/enrollment.js').Enrollment)=>Promise<string>;purpose:'testing'|'sshme';revision:string;windows:boolean;match:(marker:string)=>Promise<()=>Promise<boolean>>};
 export type Channel=Identity & {target?:Target;token:string;ready:boolean;inventoryFailed?:boolean;pending?:{public:WindowRequest;finish:(decision:Decision)=>void}};
 export const taskKey=(scope:string,task:string)=>JSON.stringify([scope,task]);
 
@@ -41,13 +42,14 @@ export class AgentChannels {
     return this.get(channel.scope,channel.task)===channel;
   }
   pending(scope:string,task:string){return this.get(scope,task)?.pending?.public;}
-  ask(channel:Channel,purpose:Purpose,control:boolean,res:ServerResponse,upgrade?:string):Promise<Decision>{
+  ask(channel:Channel,purpose:Purpose,control:boolean,res:ServerResponse,upgrade?:string,auto?:AutoWindow):Promise<Decision>{
     if(res.destroyed||channel.pending||!channel.ready||channel!==this.get(channel.scope,channel.task))
       return Promise.resolve({reason:'not_ready'});
-    const request:WindowRequest={id:randomUUID(),purpose,upgrade,access:control?'control':'view',until:Date.now()+60000};
+    const timeout=auto?26000:60000;
+    const request:WindowRequest={auto,id:randomUUID(),purpose,upgrade,access:control?'control':'view',until:Date.now()+timeout};
     return new Promise(resolve=>{
       const cancel=()=>finish({reason:'cancelled'});
-      const timer=setTimeout(()=>finish({reason:'timeout'}),60000);
+      const timer=setTimeout(()=>finish({reason:auto?'desktop_client_unavailable':'timeout'}),timeout);
       const finish=(decision:Decision)=>{
         if(channel.pending?.public!==request)return;
         delete channel.pending;

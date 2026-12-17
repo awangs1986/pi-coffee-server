@@ -250,3 +250,64 @@ it('distinguishes failed tool admission from device availability, then accepts a
  agent.reportToolsReady(true);
  expect(await host.desktopStatus(undefined,'task')).toMatchObject({state:'unpaired'});
 });
+
+it.each(['testing','sshme'] as const)('binds an automatic %s request to the exact paired device and shared window',async purpose=>{
+ const rig=await setup();
+ const {select}=await share(rig);
+ const other=await share(rig);
+ const agent=(await rig.host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(true);
+ rig.desktop.select('','task',{purpose,revision:'a',windows:true,...(purpose==='testing'?{pair:async()=>select.device}:{device:select.device}),match:async()=>async()=>true});
+ const reading=desktopRequest(agent,'inspect',{});
+ await expect.poll(async()=>(await rig.api('list')).data.request?.id).toBeTruthy();
+ const request=(await rig.api('list')).data.request;
+ expect(request.auto).toEqual(select);
+ expect((await rig.api('connect',{...other.select,purpose,requestId:request.id,access:'view'})).status).toBe(409);
+ expect((await rig.api('connect',{...select,purpose,requestId:request.id,access:'view'})).status).toBe(200);
+ expect(await reading).toMatchObject({status:'observed',access:'view'});
+});
+
+it('pairs on first Work inspect without SSHME, does not wait for a picker when the companion is offline',async()=>{
+ const {host,desktop,api}=await setup();
+ const agent=(await host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(true);
+ const {remoteGuidance}=await import('../src/host/desktop/routing.js');
+ const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1',publicKeyEncoding:{type:'spki',format:'pem'}});
+ let attempts=0;
+ const testing={purpose:'testing',windows:true,revision:'one',match:async()=>async()=>true,
+  pair:async(issuer:ReturnType<DesktopBridge['enrollment']>)=>{
+   attempts++;
+   return issuer.issue(publicKey,'test-pc',async()=>{});
+  }};
+ const guidance=remoteGuidance('',{workspaces:{lookup:async()=>({workspaceKind:'project',engine:'codex'})} as any,
+  runners:{guidance:async()=>({text:'testing'}),desktopTarget:async()=>testing} as any},desktop);
+ await guidance('task','check UI');
+ expect(attempts).toBe(0);
+ expect(await desktopRequest(agent,'inspect',{})).toMatchObject({status:'refused',reason:'desktop_offline'});
+ expect(attempts).toBe(1);
+ const list=(await api('list')).data;
+ expect(list.devices).toHaveLength(1);
+ expect(list.request).toBeFalsy();
+});
+
+it('never dispatches to a different device when an automatic test target changes while pairing',async()=>{
+ const rig=await setup();
+ const {select,calls}=await share(rig);
+ const agent=(await rig.host.desktopAgent(undefined,'task'))!;
+ agent.reportToolsReady(true);
+ const target={purpose:'testing' as const,revision:'one',windows:true,match:async()=>async()=>true};
+ rig.desktop.select('','task',{...target,pair:async()=>{
+  rig.desktop.select('','task',{...target,revision:'two'});
+  return select.device;
+ }});
+ expect(await desktopRequest(agent,'inspect',{})).toMatchObject({reason:'target_changed'});
+ expect(calls).toEqual([]);
+ expect((await rig.api('list')).data.request).toBeFalsy();
+});
+
+it('removes incomplete enrollment if the remote write fails',async()=>{
+ const {desktop,api}=await setup();
+ const {publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1',publicKeyEncoding:{type:'spki',format:'pem'}});
+ await expect(desktop.enrollment('').issue(publicKey,'test-pc',async()=>{throw Error('offline');})).rejects.toThrow('offline');
+ expect((await api('list')).data.devices).toEqual([]);
+});

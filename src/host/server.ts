@@ -765,7 +765,7 @@ export class HostServer {
       const manager=req.url === "/api/sshme" ? slot.sshme : slot.runners;
       if(!manager){json(res,404,{error:"Runner management is unavailable on this Host"});return;}
       if(req.method!=="POST"){json(res,405,{error:"Use POST for scoped runner requests"});return;}
-      try {const input=await readJson(req);const selected=req.url==='/api/sshme'?manager.forConversation(input.conversationId):manager;json(res,200,await selected.handle(input));}
+      try {const input=await readJson(req);const selected=req.url==='/api/sshme'?manager.forConversation(input.conversationId):manager;json(res,200,await selected.handle(input,input.action==='sshme'&&this.options.desktop?.enabled?this.options.desktop.enrollment(slot.user??''):undefined));}
       catch(error){json(res,409,{error:error instanceof Error ? error.message : "Runner operation failed"});}
       return;
     }
